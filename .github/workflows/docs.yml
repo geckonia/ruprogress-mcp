@@ -1,0 +1,87 @@
+name: docs
+
+# A separate workflow (not a ci.yml job) so it can carry its own `paths:`
+# filter — the book only needs rebuilding when its sources change. PRs build
+# and link-check; only pushes to main publish.
+on:
+  push:
+    branches: [main]
+    paths:
+      - book.toml
+      - docs/**
+      - README.md
+      - CHANGELOG.md
+      - SECURITY.md
+      - .github/workflows/docs.yml
+  pull_request:
+    paths:
+      - book.toml
+      - docs/**
+      - README.md
+      - CHANGELOG.md
+      - SECURITY.md
+      - .github/workflows/docs.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  MDBOOK_VERSION: 0.5.4
+  LINKCHECK2_VERSION: 0.13.0
+  LINKCHECK2_SHA256: 17753132aaf80cf59ec109d9b776bd5cf7a75edd5cfa7f08dffb35cf22b6d21d
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+        with:
+          tool: mdbook@${{ env.MDBOOK_VERSION }}
+      - name: Install mdbook-linkcheck2
+        run: |
+          set -euo pipefail
+          asset=mdbook-linkcheck2-x86_64-unknown-linux-gnu.tar.gz
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$asset" \
+            "https://github.com/marxin/mdbook-linkcheck2/releases/download/v${LINKCHECK2_VERSION}/$asset"
+          echo "${LINKCHECK2_SHA256}  $RUNNER_TEMP/$asset" | sha256sum -c -
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf "$RUNNER_TEMP/$asset" -C "$HOME/.local/bin" mdbook-linkcheck2
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Build
+        run: |
+          set -euo pipefail
+          mdbook build 2>&1 | tee build.log
+          if grep -q ' WARN ' build.log; then
+            echo "::error::mdbook reported warnings"
+            exit 1
+          fi
+          if ! grep -q 'Quick start' target/book/html/introduction.html; then
+            echo "::error::introduction is empty: README.md lost its intro anchors"
+            exit 1
+          fi
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          path: target/book/html
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'geckonia/ruprogress-mcp'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
