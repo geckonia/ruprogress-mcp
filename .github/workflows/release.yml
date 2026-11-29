@@ -127,7 +127,7 @@ jobs:
           context: .
           platforms: ${{ matrix.platform }}
           build-args: VERSION=${{ env.VERSION }}
-          outputs: type=image,name=ghcr.io/mimi1vx/ruprogress-mcp,push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=ghcr.io/geckonia/ruprogress-mcp,push-by-digest=true,name-canonical=true,push=true
       - name: Export digest
         run: |
           set -euo pipefail
@@ -165,14 +165,14 @@ jobs:
           VERSION="${TAG#v}"
           # shellcheck disable=SC2046 # word-splitting the digest list is intentional
           docker buildx imagetools create \
-            -t "ghcr.io/mimi1vx/ruprogress-mcp:${VERSION}" \
-            -t ghcr.io/mimi1vx/ruprogress-mcp:latest \
-            $(printf 'ghcr.io/mimi1vx/ruprogress-mcp@sha256:%s ' *)
+            -t "ghcr.io/geckonia/ruprogress-mcp:${VERSION}" \
+            -t ghcr.io/geckonia/ruprogress-mcp:latest \
+            $(printf 'ghcr.io/geckonia/ruprogress-mcp@sha256:%s ' *)
       - name: Inspect image
         run: |
           set -euo pipefail
           TAG="${{ inputs.ref || github.ref_name }}"
-          docker buildx imagetools inspect "ghcr.io/mimi1vx/ruprogress-mcp:${TAG#v}"
+          docker buildx imagetools inspect "ghcr.io/geckonia/ruprogress-mcp:${TAG#v}"
 
   publish:
     needs: assets

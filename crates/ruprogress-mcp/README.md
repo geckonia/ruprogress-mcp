@@ -1,6 +1,6 @@
 # ruprogress-mcp
 
-<img src="https://raw.githubusercontent.com/mimi1vx/ruprogress-mcp/main/docs/assets/logo.svg"
+<img src="https://raw.githubusercontent.com/geckonia/ruprogress-mcp/main/docs/assets/logo.svg"
      align="right" width="130" alt="ruprogress-mcp logo">
 
 A Redmine MCP server in Rust. Exposes Redmine's REST API to MCP clients as 41
@@ -20,7 +20,7 @@ build published on every release:
 docker run --rm -p 8000:8000 \
   -e REDMINE_URL=https://redmine.example.com \
   -e REDMINE_API_KEY=... \
-  ghcr.io/mimi1vx/ruprogress-mcp:latest --transport http
+  ghcr.io/geckonia/ruprogress-mcp:latest --transport http
 ```
 
 ## Configuration
@@ -57,7 +57,7 @@ The HTTP transport binds `127.0.0.1:8000` and serves `/mcp` (stateless
 streamable HTTP) plus `/livez`, `/readyz`, and `/files/{uuid}`. Changing
 `SERVER_HOST` to a non-loopback address refuses to start without an explicit
 opt-in — see
-[Exposing the server on a network](https://github.com/mimi1vx/ruprogress-mcp/blob/main/docs/configuration.md#exposing-the-server-on-a-network).
+[Exposing the server on a network](https://github.com/geckonia/ruprogress-mcp/blob/main/docs/configuration.md#exposing-the-server-on-a-network).
 
 ## Tools
 
@@ -100,15 +100,15 @@ model can act on them.
 
 ## Documentation
 
-- [Repository README](https://github.com/mimi1vx/ruprogress-mcp) — the full
+- [Repository README](https://github.com/geckonia/ruprogress-mcp) — the full
   tool table, HTTP endpoints, and Docker usage.
-- [docs/configuration.md](https://github.com/mimi1vx/ruprogress-mcp/blob/main/docs/configuration.md)
+- [docs/configuration.md](https://github.com/geckonia/ruprogress-mcp/blob/main/docs/configuration.md)
   — every environment variable.
-- [docs/tool-reference.md](https://github.com/mimi1vx/ruprogress-mcp/blob/main/docs/tool-reference.md)
+- [docs/tool-reference.md](https://github.com/geckonia/ruprogress-mcp/blob/main/docs/tool-reference.md)
   — generated from the live schemas: every tool's parameters, kind, and scopes.
-- [docs/oauth-setup.md](https://github.com/mimi1vx/ruprogress-mcp/blob/main/docs/oauth-setup.md)
+- [docs/oauth-setup.md](https://github.com/geckonia/ruprogress-mcp/blob/main/docs/oauth-setup.md)
   — Doorkeeper setup for `oauth` and `oauth-proxy`.
-- [docs/troubleshooting.md](https://github.com/mimi1vx/ruprogress-mcp/blob/main/docs/troubleshooting.md)
+- [docs/troubleshooting.md](https://github.com/geckonia/ruprogress-mcp/blob/main/docs/troubleshooting.md)
   — what each error code means and what to do about it.
 
 The Redmine HTTP layer is a separate crate,

@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 #
 # Multi-stage, distroless runtime. Released as a multi-arch (amd64/arm64)
-# image at ghcr.io/mimi1vx/ruprogress-mcp by .github/workflows/release.yml;
+# image at ghcr.io/geckonia/ruprogress-mcp by .github/workflows/release.yml;
 # for a local build pin a single arch on the command line, e.g.:
 #   docker build --platform linux/arm64 -t ruprogress-mcp:dev .
 #
@@ -24,7 +24,7 @@ RUN mkdir -p /build/attachments-seed && chmod 700 /build/attachments-seed
 
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2
 ARG VERSION=dev
-LABEL org.opencontainers.image.source="https://github.com/mimi1vx/ruprogress-mcp" \
+LABEL org.opencontainers.image.source="https://github.com/geckonia/ruprogress-mcp" \
       org.opencontainers.image.description="MCP server exposing Redmine's REST API to MCP clients over stdio and streamable HTTP" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.version="${VERSION}"

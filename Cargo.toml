@@ -17,7 +17,7 @@ version      = "0.12.1"
 edition      = "2024"
 rust-version = "1.96"          # raised from rmcp 3.x's 1.88 floor; see docs/adr/0003
 license      = "MIT"
-repository   = "https://github.com/mimi1vx/ruprogress-mcp"
+repository   = "https://github.com/geckonia/ruprogress-mcp"
 
 [workspace.dependencies]
 redmine-client = { path = "crates/redmine-client", version = "0.12.1" }

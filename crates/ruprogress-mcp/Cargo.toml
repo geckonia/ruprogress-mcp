@@ -7,7 +7,7 @@ license       = { workspace = true }
 repository    = { workspace = true }
 description   = "A Redmine MCP server: stdio/HTTP tools, four auth modes, read-only mode, bounded responses, and a local attachment store."
 readme        = "README.md"
-homepage      = "https://github.com/mimi1vx/ruprogress-mcp"
+homepage      = "https://github.com/geckonia/ruprogress-mcp"
 documentation = "https://docs.rs/ruprogress-mcp"
 keywords      = ["mcp", "redmine", "api-bindings", "server"]
 categories    = ["command-line-utilities", "api-bindings", "development-tools"]

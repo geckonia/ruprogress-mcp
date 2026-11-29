@@ -22,7 +22,7 @@ load-bearing in this order:
    This is the only step that ever needs a long-lived token — it is not
    stored anywhere in this repo.
 3. On crates.io, add **four** trusted-publisher configs (2 crates × 2
-   workflow filenames), each with owner `mimi1vx`, repo `ruprogress-mcp`,
+   workflow filenames), each with owner `geckonia`, repo `ruprogress-mcp`,
    environment `release`:
    - `release.yml` (the hand-pushed-tag / `workflow_dispatch` path)
    - `release-plz.yml` (the automated path — crates.io matches the *calling*
@@ -38,7 +38,7 @@ load-bearing in this order:
    the Linux x86_64/aarch64 tarballs, creates the GitHub Release, pushes the
    multi-arch `ghcr.io` image, and its `publish` job no-ops on
    `already uploaded` — exercising that retry tolerance for real on day one.
-6. Set the `ghcr.io/mimi1vx/ruprogress-mcp` package visibility to public and
+6. Set the `ghcr.io/geckonia/ruprogress-mcp` package visibility to public and
    link it to the repository.
 7. From the next merge to `main`, release-plz owns versions, changelog, tag,
    and release — see the steady-state flow below.
