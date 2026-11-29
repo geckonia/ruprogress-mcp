@@ -100,6 +100,8 @@ model can act on them.
 
 ## Documentation
 
+- [Documentation site](https://geckonia.github.io/ruprogress-mcp/) — the full
+  guide, built from docs/.
 - [Repository README](https://github.com/geckonia/ruprogress-mcp) — the full
   tool table, HTTP endpoints, and Docker usage.
 - [docs/configuration.md](https://github.com/geckonia/ruprogress-mcp/blob/main/docs/configuration.md)

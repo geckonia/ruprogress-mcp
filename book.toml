@@ -1,0 +1,16 @@
+[book]
+title = "ruprogress-mcp"
+src = "docs"
+language = "en"
+
+[build]
+build-dir = "target/book"
+create-missing = false
+
+[output.html]
+site-url = "/ruprogress-mcp/"
+git-repository-url = "https://github.com/geckonia/ruprogress-mcp"
+edit-url-template = "https://github.com/geckonia/ruprogress-mcp/edit/main/{path}"
+
+[output.linkcheck2]
+follow-web-links = false
