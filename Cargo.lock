@@ -1445,7 +1445,7 @@ dependencies = [
 
 [[package]]
 name = "redmine-client"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "bytes",
  "chrono",
@@ -1622,7 +1622,7 @@ dependencies = [
 
 [[package]]
 name = "ruprogress-mcp"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "anyhow",
  "axum",

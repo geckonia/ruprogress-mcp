@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.2](https://github.com/geckonia/ruprogress-mcp/compare/v0.12.1...v0.12.2) - 2026-11-29
+
+### Other
+
+- build the docs/ tree as an mdBook
+- escape array&lt;T&gt; in generated tool reference
+- move repo identity from mimi1vx to geckonia
+
 ## [0.12.1](https://github.com/mimi1vx/ruprogress-mcp/compare/v0.12.0...v0.12.1) - 2026-11-10
 
 ### Other
