@@ -8,5 +8,5 @@ security patches until the first tagged release.
 ## Reporting a Vulnerability
 
 Please report suspected vulnerabilities privately via GitHub's
-[private vulnerability reporting](https://github.com/mimi1vx/ruprogress-mcp/security/advisories/new)
+[private vulnerability reporting](https://github.com/geckonia/ruprogress-mcp/security/advisories/new)
 feature rather than opening a public issue.

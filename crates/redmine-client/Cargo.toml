@@ -7,7 +7,7 @@ license       = { workspace = true }
 repository    = { workspace = true }
 description   = "A pure Redmine REST client: no MCP, no LLM shaping — just typed requests and responses."
 readme        = "README.md"
-homepage      = "https://github.com/mimi1vx/ruprogress-mcp/tree/main/crates/redmine-client"
+homepage      = "https://github.com/geckonia/ruprogress-mcp/tree/main/crates/redmine-client"
 documentation = "https://docs.rs/redmine-client"
 keywords      = ["redmine", "rest-client", "http-client"]
 categories    = ["web-programming::http-client", "api-bindings"]

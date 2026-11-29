@@ -1,6 +1,6 @@
 # ruprogress-mcp
 
-<img src="https://raw.githubusercontent.com/mimi1vx/ruprogress-mcp/main/docs/assets/logo.svg"
+<img src="https://raw.githubusercontent.com/geckonia/ruprogress-mcp/main/docs/assets/logo.svg"
      align="right" width="130" alt="ruprogress-mcp logo">
 
 A Redmine MCP server in Rust. It exposes Redmine's REST API to MCP clients as
@@ -23,7 +23,7 @@ Or install the published crate, or run the container image:
 cargo install ruprogress-mcp
 docker run --rm -p 8000:8000 \
   -e REDMINE_URL=https://redmine.example.com -e REDMINE_API_KEY=... \
-  ghcr.io/mimi1vx/ruprogress-mcp:latest --transport http
+  ghcr.io/geckonia/ruprogress-mcp:latest --transport http
 ```
 
 Point MCP Inspector at it:
@@ -172,7 +172,7 @@ caveat this IP-keying implies.
 ## Docker
 
 A distroless, non-root image, published as a multi-arch (amd64/arm64) manifest
-at `ghcr.io/mimi1vx/ruprogress-mcp` on every release. To build it locally on
+at `ghcr.io/geckonia/ruprogress-mcp` on every release. To build it locally on
 Apple silicon, pin the build to `arm64` explicitly — an unpinned build silently
 produces `amd64` under emulation:
 
