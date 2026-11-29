@@ -12,3 +12,10 @@ git_tag_name       = "v{{ version }}"
 git_release_enable = true
 changelog_update   = true
 changelog_include  = ["redmine-client"]
+
+[changelog]
+# A bare `<T>` in a commit subject renders as an HTML tag and vanishes from the changelog.
+commit_preprocessors = [
+  { pattern = '<', replace = '&lt;' },
+  { pattern = '>', replace = '&gt;' },
+]
