@@ -263,7 +263,7 @@ Add, update, or remove a Redmine project membership. Use this to grant or change
 | `group_id` | integer \| null | no | Exactly one of `user_id`/`group_id` is required for `action = "add"`. |
 | `membership_id` | integer \| null | no | Required for `action = "update"` and `action = "remove"`. |
 | `project_id` | integer \| string \| null | no | Required for `action = "add"`. |
-| `role_ids` | array<integer> | no | Non-empty. Required for `action = "add"` and `action = "update"`. Use |
+| `role_ids` | array&lt;integer&gt; | no | Non-empty. Required for `action = "add"` and `action = "update"`. Use |
 | `user_id` | integer \| null | no | Exactly one of `user_id`/`group_id` is required for `action = "add"`. |
 
 **Output:** object: `deleted_membership_id`, `membership`, `success`
@@ -306,7 +306,7 @@ List Redmine issues with flexible filtering and pagination. Supports filtering b
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `assigned_to_id` | integer \| string \| null | no | Filter by assignee: a numeric user id, or `"me"` for the credential's |
-| `fields` | array<string> | no | Restrict which fields each issue carries. Omit for every field; |
+| `fields` | array&lt;string&gt; | no | Restrict which fields each issue carries. Omit for every field; |
 | `fixed_version_id` | integer \| null | no | Filter by target version (roadmap milestone) id. |
 | `include_pagination_info` | boolean | no | Include the `pagination` member in the result. Default false. |
 | `limit` | integer \| null | no | Page size, clamped to 1-1000. Defaults to 25. |
@@ -330,7 +330,7 @@ Search issues by free text, with pagination and native Search API filters (scope
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `fields` | array<string> | no | Restrict which fields each issue carries. See `list_redmine_issues`. |
+| `fields` | array&lt;string&gt; | no | Restrict which fields each issue carries. See `list_redmine_issues`. |
 | `include_pagination_info` | boolean | no | Include the `pagination` member in the result. Default false. |
 | `limit` | integer \| null | no | Page size, clamped to 1-1000. Defaults to 25. |
 | `offset` | integer \| null | no | Offset of the first result. Defaults to 0. |
@@ -383,7 +383,7 @@ Create a new Redmine issue. Use this to add a task, bug, or feature request to a
 |---|---|---|---|
 | `assigned_to_id` | integer \| null | no | Who to assign the issue to. |
 | `category_id` | integer \| null | no | The issue category id. |
-| `custom_fields` | array<object> | no | Custom field values to set on the new issue. Each entry gives |
+| `custom_fields` | array&lt;object&gt; | no | Custom field values to set on the new issue. Each entry gives |
 | `description` | string \| null | no | The issue description. |
 | `done_ratio` | integer \| null | no | Percent done, 0-100. |
 | `due_date` | string \| null | no | Planned due date (`YYYY-MM-DD`). |
@@ -396,9 +396,9 @@ Create a new Redmine issue. Use this to add a task, bug, or feature request to a
 | `start_date` | string \| null | no | Planned start date (`YYYY-MM-DD`). |
 | `status_id` | integer \| null | no | The status id, if not the tracker's default. |
 | `subject` | string | yes | The issue subject/title. Must not be empty. |
-| `tag_list` | array<string> | no | Tags to set on the new issue (`AlphaNodes` `additional_tags` plugin). |
+| `tag_list` | array&lt;string&gt; | no | Tags to set on the new issue (`AlphaNodes` `additional_tags` plugin). |
 | `tracker_id` | integer \| null | no | The tracker id, if not the project's default. |
-| `uploads` | array<object> | no | Files to attach to the issue in this same request. Maximum 10 items; |
+| `uploads` | array&lt;object&gt; | no | Files to attach to the issue in this same request. Maximum 10 items; |
 
 **Output:** object: `autofilled_custom_fields`, `issue`, `success`
 
@@ -417,8 +417,8 @@ Update fields on an existing issue, or add a note to its history. Use this when 
 | `agile_sprint_id` | integer \| null | no | New sprint id (`RedmineUP` Agile plugin). `0` removes the issue from |
 | `assigned_to_id` | integer \| null | no | New assignee user id. Unassign with `clear_fields`. |
 | `category_id` | integer \| null | no | New category id. Uncategorise with `clear_fields`. |
-| `clear_fields` | array<string> | no | Fields to unset back to empty (e.g. unassign, detach version). |
-| `custom_fields` | array<object> | no | Custom field values to set, if changing any. Each entry gives |
+| `clear_fields` | array&lt;string&gt; | no | Fields to unset back to empty (e.g. unassign, detach version). |
+| `custom_fields` | array&lt;object&gt; | no | Custom field values to set, if changing any. Each entry gives |
 | `description` | string \| null | no | New description. An empty string clears it; omit to leave unchanged. |
 | `done_ratio` | integer \| null | no | New percent done, 0-100. |
 | `due_date` | string \| null | no | New planned due date. Remove it with `clear_fields`. |
@@ -434,9 +434,9 @@ Update fields on an existing issue, or add a note to its history. Use this when 
 | `status_id` | integer \| null | no | New status id. |
 | `story_points` | integer \| null | no | New story points (`RedmineUP` Agile plugin). Omit to leave unchanged, |
 | `subject` | string \| null | no | New subject, if changing it. |
-| `tag_list` | array<string> | no | Replaces the issue's full tag set (`AlphaNodes` `additional_tags` |
+| `tag_list` | array&lt;string&gt; | no | Replaces the issue's full tag set (`AlphaNodes` `additional_tags` |
 | `tracker_id` | integer \| null | no | New tracker id. |
-| `uploads` | array<object> | no | Files to attach to the issue in this same request. Maximum 10 items; |
+| `uploads` | array&lt;object&gt; | no | Files to attach to the issue in this same request. Maximum 10 items; |
 
 **Output:** object: `autofilled_custom_fields`, `issue`, `success`
 
@@ -630,7 +630,7 @@ Bulk-log up to 500 time entries in one call. Use this instead of repeated manage
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `entries` | array<object> | yes | At most 500 entries per call. |
+| `entries` | array&lt;object&gt; | yes | At most 500 entries per call. |
 | `stop_on_error` | boolean | no | Abort on the first error. Default `false`: keep attempting every |
 
 **Output:** object: `attempted`, `failed`, `results`, `succeeded`, `total`
@@ -651,7 +651,7 @@ Search across issues and wiki pages in one call. Use this for a broad text searc
 | `limit` | integer \| null | no | Maximum results to return, clamped to 1-100. Defaults to 100. |
 | `offset` | integer \| null | no | Pagination offset. Defaults to 0. |
 | `query` | string | yes | Text to search for. |
-| `resources` | array<string> | no | Restrict to these resource types. Defaults to both issues and wiki |
+| `resources` | array&lt;string&gt; | no | Restrict to these resource types. Defaults to both issues and wiki |
 
 **Output:** object: `pagination`, `results`, `results_by_type`
 
@@ -857,7 +857,7 @@ List, get, create, or update RedmineUP products (RedmineUP Products plugin). The
 | `category_id` | integer \| null | no | The product category id. For `create`/`update`. |
 | `code` | string \| null | no | A short product code/SKU. For `create`/`update`. |
 | `currency` | string \| null | no | The price's currency, e.g. `"USD"`. For `create`/`update`. |
-| `custom_fields` | array<object> | no | Custom field values to set, by id. For `create`/`update`. |
+| `custom_fields` | array&lt;object&gt; | no | Custom field values to set, by id. For `create`/`update`. |
 | `description` | string \| null | no | Free-text description. For `create`/`update`. |
 | `limit` | integer \| null | no | For `list`, max results per call, clamped to 1-100. Default 100. |
 | `name` | string \| null | no | The product's display name. Required for `create`. |
@@ -866,7 +866,7 @@ List, get, create, or update RedmineUP products (RedmineUP Products plugin). The
 | `product_id` | integer \| null | no | The product to act on. Required for `get` and `update`. |
 | `project_id` | integer \| string \| null | no | For `list`, restrict to this project's products (omit for every |
 | `status_id` | integer \| null | no | `1` = Active, `2` = Inactive. For `create`/`update`. Defaults to |
-| `tag_list` | array<string> | no | Replaces the product's full tag set. For `create`/`update`. |
+| `tag_list` | array&lt;string&gt; | no | Replaces the product's full tag set. For `create`/`update`. |
 
 **Output:** object: `pagination`, `product`, `products`, `success`, `updated_fields`
 
@@ -893,7 +893,7 @@ List, get, create, update, or delete a RedmineUP CRM contact, or attach/detach o
 | `contact_id` | integer \| null | no | The contact to act on. Required for every action except `list` and |
 | `email` | string \| null | no |  |
 | `first_name` | string \| null | no | Given name. Required for `create`. |
-| `include` | array<string> | no | For `get`, additional data to include. |
+| `include` | array&lt;string&gt; | no | For `get`, additional data to include. |
 | `is_company` | boolean \| null | no | `true` to mark this contact as a company rather than a person. |
 | `job_title` | string \| null | no |  |
 | `last_name` | string \| null | no |  |
@@ -927,7 +927,7 @@ List, get, create, or update documents in the DMSF plugin (redmine_dmsf, GPL v2;
 | `action` | string | yes | Operation to perform. There is no `delete` action. |
 | `comment` | string \| null | no | A revision comment. For `create`/`update`. |
 | `content_base64` | string \| null | no | Raw file bytes, base64-encoded. For `create`; exactly one of |
-| `custom_fields` | array<object> | no | Custom field values to set, by id. For `create`/`update`. |
+| `custom_fields` | array&lt;object&gt; | no | Custom field values to set, by id. For `create`/`update`. |
 | `description` | string \| null | no | Free-text description. For `create`/`update`. |
 | `document_id` | integer \| null | no | The document to act on. Required for `get` and `update`. |
 | `file_path` | string \| null | no | Absolute path to a file already on this server: inside |

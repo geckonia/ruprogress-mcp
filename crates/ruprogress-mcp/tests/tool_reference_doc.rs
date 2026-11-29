@@ -196,7 +196,7 @@ fn type_summary(root: &Value, schema: &Value) -> String {
                 && names.iter().any(|n| n == "array")
             {
                 let item_ty = type_summary(root, items);
-                return format!("array<{item_ty}>");
+                return format!("array&lt;{item_ty}&gt;");
             }
             return names.join(" \\| ");
         }
