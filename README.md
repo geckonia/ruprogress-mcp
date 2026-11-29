@@ -3,6 +3,9 @@
 <img src="https://raw.githubusercontent.com/geckonia/ruprogress-mcp/main/docs/assets/logo.svg"
      align="right" width="130" alt="ruprogress-mcp logo">
 
+Full documentation: [geckonia.github.io/ruprogress-mcp](https://geckonia.github.io/ruprogress-mcp/)
+
+<!-- ANCHOR: intro -->
 A Redmine MCP server in Rust. It exposes Redmine's REST API to MCP clients as
 41 tools over stdio and streamable HTTP (47 with every plugin flag on), with
 four authentication modes, a read-only mode, bounded responses, and a local
@@ -43,6 +46,7 @@ npx @modelcontextprotocol/inspector --cli http://127.0.0.1:8000/mcp \
 | `--print-config` | — | Print the resolved, redacted config as JSON and exit 0. |
 | `--healthcheck` | — | `GET /livez` on the local `SERVER_PORT` and exit 0/1; the container `HEALTHCHECK`. |
 
+<!-- ANCHOR_END: intro -->
 Everything else is environment-driven — see [docs/configuration.md](docs/configuration.md).
 
 ## Tools
