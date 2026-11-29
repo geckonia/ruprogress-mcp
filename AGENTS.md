@@ -133,10 +133,6 @@ subject; keep the PR description to one or two sentences. Merge needs 1
 approving review and all required checks green on the head. No direct pushes
 to `main`.
 
-Every commit is authored Tomáš Chvátal <tomas.chvatal@gmail.com>, passed
-explicitly, never relying on machine or worktree config; verify with
-`git log --format='%an <%ae>'` before pushing.
-
 ## Docs
 
 Docs state the current fact only — cold, short, factual, no dates, no who
