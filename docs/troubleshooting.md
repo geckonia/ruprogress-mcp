@@ -31,11 +31,14 @@ of this server already validates `Host` itself.
 `content_base64`) is rejected before reaching the tool.
 
 **Cause:** `REDMINE_MCP_MAX_REQUEST_BODY_BYTES` (default 4 MiB, range 1 KiB
-to 64 MiB), enforced mid-stream inside rmcp's own HTTP transport, not by a
+to 68 MiB), enforced mid-stream inside rmcp's own HTTP transport, not by a
 separate body-limit middleware.
 
-**Fix:** raise the limit if the deployment genuinely needs larger uploads, or
-have the client send `file_path`/a smaller file instead of inlining base64.
+**Fix:** read `max_inline_upload_bytes` from `get_mcp_server_info`: it is the
+largest file that fits inline. Raise the limit if the deployment needs larger
+inline uploads (68 MiB fits a 50 MiB file; each in-flight request can buffer
+up to that many bytes), or have the client send `file_path`/a smaller file
+instead of inlining base64.
 
 ## `401` with a `WWW-Authenticate` header
 

@@ -464,8 +464,8 @@ Parameters:
 - `project_id` (integer or string, required): Project identifier.
 - `filename` (string, optional): Name the file should have in Redmine. Required when using `content_base64`. Optional with `source_url` or `file_path`, inferred from the URL path, `Content-Disposition` header, or file path if omitted, but always prefer passing an explicit filename.
 - `source_url` (string, conditional): HTTP(S) URL to download from.
-- `content_base64` (string, conditional): File content as base64.
-- `file_path` (string, conditional): Absolute path to a file on the server. Restricted to `ATTACHMENTS_DIR` and directories in `REDMINE_MCP_UPLOAD_FILE_ROOTS`.
+- `content_base64` (string, conditional): File content as base64. At most 50 MiB decoded, and over HTTP at most `max_inline_upload_bytes` (see `get_mcp_server_info`), which follows `REDMINE_MCP_MAX_REQUEST_BODY_BYTES`: about 2.25 MiB at the default, 50 MiB at the maximum. On stdio the full 50 MiB fits.
+- `file_path` (string, conditional): Absolute path to a file on the server. Restricted to `ATTACHMENTS_DIR` and directories in `REDMINE_MCP_UPLOAD_FILE_ROOTS`. At most 50 MiB.
 - `description` (string, optional): Human-readable description.
 - `version_id` (integer, optional): Version/release ID to attach the file to (use `list_redmine_versions` to discover valid IDs).
 
@@ -656,3 +656,4 @@ Returns: `{success, documents, pagination, document, document_id, updated_fields
 Parameters: none
 
 Returns: - `server_version` (string): the deployed package version (from `importlib.metadata`). The literal `"0.0.0+unknown"` when the package metadata is unavailable (rare; source-tree runs without an editable install).
+- `max_inline_upload_bytes` (integer): the largest file, in decoded bytes, that fits inline as `content_base64` in one request on this transport. Send larger files as `file_path`.
