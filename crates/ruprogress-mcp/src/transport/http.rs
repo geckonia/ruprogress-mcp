@@ -189,9 +189,9 @@ async fn rate_limit_strict(
 /// layered onto.
 type SharedLimiter = Arc<Limiter<LimitKey>>;
 
-/// RL9: `false` restores pre-9.2 behaviour exactly — no `Limiter` is
-/// constructed, and `router` layers no rate-limit middleware at all. Split
-/// out of `router` to keep it under clippy's line-count pedantic threshold.
+/// RL9: `false` constructs no `Limiter`, and `router` layers no rate-limit
+/// middleware at all. Split out of `router` to keep it under clippy's
+/// line-count pedantic threshold.
 fn build_limiters(cfg: &HttpConfig) -> (Option<SharedLimiter>, Option<SharedLimiter>) {
     if !cfg.rate_limit.enabled {
         return (None, None);

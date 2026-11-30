@@ -203,7 +203,7 @@ async fn rate_limit_enabled_false_never_rejects() {
         assert_ne!(
             call_mcp(&harness, None).await.status(),
             StatusCode::TOO_MANY_REQUESTS,
-            "REDMINE_MCP_RATE_LIMIT_ENABLED=false must restore pre-9.2 behaviour exactly"
+            "REDMINE_MCP_RATE_LIMIT_ENABLED=false must never reject a request for rate"
         );
     }
 }

@@ -655,5 +655,5 @@ Returns: `{success, documents, pagination, document, document_id, updated_fields
 
 Parameters: none
 
-Returns: - `server_version` (string): the deployed package version (from `importlib.metadata`). The literal `"0.0.0+unknown"` when the package metadata is unavailable (rare; source-tree runs without an editable install).
+Returns: the server version (the crate version built into the binary), read-only/auth/transport mode, plugin flags, and the authenticated user; every output field is listed in `docs/tool-reference.md`.
 - `max_inline_upload_bytes` (integer): the largest file, in decoded bytes, that fits inline as `content_base64` in one request on this transport. Send larger files as `file_path`.

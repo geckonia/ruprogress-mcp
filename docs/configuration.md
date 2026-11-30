@@ -61,14 +61,10 @@ Ignored entirely on `--transport stdio`.
 | `FASTMCP_STREAMABLE_HTTP_PATH` | no | `/mcp` | Must start with `/`, have at least one segment, and contain no `..`, `?`, `#`, `{`, `}`, `*`, or whitespace. |
 | `REDMINE_MCP_ALLOWED_HOSTS` | no | derived | Comma-separated `host` or `host:port`. **Replaces** the derived list entirely. `*` disables `Host` validation and logs a `WARN`; it is only accepted as the sole value. A port-less entry matches any port. |
 | `REDMINE_MCP_ALLOWED_ORIGINS` | no | `[]` (Origin validation off) | Comma-separated absolute origins, each with a scheme (`https://app.example.com`). `*` and `null` are rejected. When non-empty this also enables an exact-match CORS layer; when empty no CORS headers are sent at all. |
-
-Both allowlists reject a value that is set but contains no usable entries
-(`" , "`): "set, but empty" must not silently become "unset", because an empty
-`Host` allowlist means *allow every host*.
 | `REDMINE_MCP_MAX_REQUEST_BODY_BYTES` | no | `4194304` (4 MiB) | 1 KiB – 68 MiB. Enforced while streaming the body, so `Content-Length` cannot be lied about; oversized payloads get `413`. Also bounds the inline `content_base64` size: `get_mcp_server_info` reports it as `max_inline_upload_bytes` (about 2.25 MiB at the default, the full 50 MiB at the maximum). Each in-flight request can buffer up to this many bytes. |
 | `HEALTH_INTROSPECTION_TTL_SECONDS` | no | `30` | 0–3600. How long a `/readyz` Redmine probe stays cached. `0` disables caching. |
 | `PUBLIC_SCHEME` | no | `https` if `PUBLIC_PORT` is `443`, else `http` | `http` or `https`. Feeds the origin used to build `/files/{uuid}` attachment URLs (`public_base`); has no effect on the `Host` allowlist. |
-| `REDMINE_MCP_RATE_LIMIT_ENABLED` | no | `true` | `false` restores pre-9.2 behaviour exactly — no limiter is constructed and no request is ever rejected for rate. |
+| `REDMINE_MCP_RATE_LIMIT_ENABLED` | no | `true` | `false` constructs no limiter: no request is ever rejected for rate. |
 | `REDMINE_MCP_RATE_LIMIT_RPS` | no | `10` | The **standard** class's refill rate (`/mcp`, `/files/{uuid}`). Must be > 0. |
 | `REDMINE_MCP_RATE_LIMIT_BURST` | no | `40` | The standard class's bucket capacity. Must be >= `REDMINE_MCP_RATE_LIMIT_RPS`. |
 | `REDMINE_MCP_RATE_LIMIT_AUTH_RPS` | no | `1` | The **strict** class's refill rate (`/register`, `/authorize`, `/auth/callback`, `/token`, `/revoke` — `oauth-proxy` mode only). Must be > 0. |
@@ -82,6 +78,10 @@ present, so one NAT or containerised client does not share a bucket across
 distinct users. A rejected request gets `429` with a `Retry-After` header and
 `Cache-Control: no-store`, body `{"error": "rate_limited"}` — never a
 JSON-RPC error. `/livez`, `/readyz`, and `/health` are never rate limited.
+
+Both allowlists reject a value that is set but contains no usable entries
+(`" , "`): "set, but empty" must not silently become "unset", because an empty
+`Host` allowlist means *allow every host*.
 
 The derived `Host` allowlist is always `localhost`, `127.0.0.1`, `::1`, plus
 the `PUBLIC_HOST` entry when set. It is logged at `INFO` on startup, so a `403`

@@ -29,7 +29,7 @@ pub struct Config {
     pub transport: TransportConfig,
     pub read_only: bool,
     pub plugins: PluginFlags,
-    /// Reserved for attachment storage; no fields yet.
+    /// Local attachment-store and upload settings; see [`AttachmentConfig`].
     pub attachments: AttachmentConfig,
     /// Hard cap on items in a single list tool's response
     /// (`REDMINE_MCP_MAX_RESPONSE_ITEMS`, default 200), enforced above
@@ -309,8 +309,8 @@ pub struct HttpConfig {
 /// entirely on `stdio` (Z3).
 #[derive(Debug, Clone, Copy)]
 pub struct RateLimitConfig {
-    /// `REDMINE_MCP_RATE_LIMIT_ENABLED`. `false` restores pre-9.2 behaviour
-    /// exactly — no limiter is constructed at all (RL9).
+    /// `REDMINE_MCP_RATE_LIMIT_ENABLED`. `false` constructs no limiter: no
+    /// request is ever rejected for rate (RL9).
     pub enabled: bool,
     /// `REDMINE_MCP_RATE_LIMIT_RPS`: the standard class's refill rate.
     pub standard_rps: u32,
@@ -344,8 +344,9 @@ const DEFAULT_RATE_LIMIT_AUTH_RPS: u32 = 1;
 const DEFAULT_RATE_LIMIT_AUTH_BURST: u32 = 10;
 const DEFAULT_RATE_LIMIT_MAX_KEYS: usize = 10_000;
 
-/// Which plugin-gated tool families are enabled. Surfaced in
-/// `get_mcp_server_info`'s `plugin_flags`; no gated tools exist yet.
+/// Which plugin-gated tools and issue-tool parameters are enabled. A gated
+/// tool whose flag is off is absent from `tools/list`; a gated parameter
+/// whose flag is off fails with `MISCONFIGURED`.
 #[derive(Debug, Clone, Copy, Default, serde::Serialize, schemars::JsonSchema)]
 #[allow(
     clippy::struct_excessive_bools,
@@ -360,11 +361,7 @@ pub struct PluginFlags {
     pub tags: bool,
 }
 
-/// Local attachment-store settings. None of these are read by any
-/// tool yet — `get_redmine_attachment` and
-/// `upload_file`/`cleanup_attachment_files` are the consumers — but the
-/// whole surface is validated together, same pattern as
-/// `REDMINE_PER_USER_AUDIT_IDENTITY` before per-user auth existed.
+/// Local attachment-store and upload settings, validated together at startup.
 #[derive(Debug, Clone)]
 pub struct AttachmentConfig {
     /// `ATTACHMENTS_DIR`. Created `0700` at startup by `AttachmentStore::init`.
