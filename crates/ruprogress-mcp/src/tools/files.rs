@@ -559,7 +559,9 @@ pub(crate) struct UploadFileParams {
     /// `content_base64`; inferred from the path when using `file_path`.
     pub(crate) filename: Option<String>,
     /// Raw file bytes, base64-encoded. Exactly one of `content_base64`/
-    /// `file_path` must be set. Limited to 50 MiB decoded.
+    /// `file_path` must be set. Limited to 50 MiB decoded; over HTTP the
+    /// request-body cap can allow less (`get_mcp_server_info` reports
+    /// `max_inline_upload_bytes`): send larger files as `file_path`.
     pub(crate) content_base64: Option<String>,
     /// Absolute path to a file already on this server: inside
     /// `ATTACHMENTS_DIR` or a directory listed in
