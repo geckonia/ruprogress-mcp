@@ -95,42 +95,10 @@ fn process_prefix() -> &'static str {
     PREFIX.get_or_init(|| format!("{:08x}", rand::random::<u32>()))
 }
 
-/// `REDMINE_MCP_LOG_FORMAT`: cosmetic only, does not change what is logged
-/// (OB8). `Json` is one `tracing_subscriber` JSON object per line, for a log
-/// aggregator; `Text` (default) is the existing human-readable format.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum LogFormat {
-    #[default]
-    Text,
-    Json,
-}
-
-impl LogFormat {
-    /// Parses `REDMINE_MCP_LOG_FORMAT`'s two accepted values. `None` for
-    /// anything else, including an empty string — the caller decides what
-    /// that means (an unset var vs. a rejected one).
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "text" => Some(Self::Text),
-            "json" => Some(Self::Json),
-            _ => None,
-        }
-    }
-
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Text => "text",
-            Self::Json => "json",
-        }
-    }
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use super::{FLOORS, LogFormat, RequestId, env_filter};
+    use super::{FLOORS, RequestId, env_filter};
 
     fn rendered(requested: &str) -> String {
         env_filter(requested).0.to_string()
@@ -147,15 +115,6 @@ mod tests {
         assert_ne!(suffix_a, suffix_b, "the counter must differ");
         assert_eq!(prefix_a.len(), 8);
         assert_eq!(suffix_a.len(), 16);
-    }
-
-    #[test]
-    fn log_format_parses_its_two_values_and_rejects_anything_else() {
-        assert_eq!(LogFormat::parse("text"), Some(LogFormat::Text));
-        assert_eq!(LogFormat::parse("json"), Some(LogFormat::Json));
-        assert_eq!(LogFormat::parse("JSON"), None);
-        assert_eq!(LogFormat::parse(""), None);
-        assert_eq!(LogFormat::default(), LogFormat::Text);
     }
 
     #[test]

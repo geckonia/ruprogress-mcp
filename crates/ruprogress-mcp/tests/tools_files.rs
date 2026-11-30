@@ -23,7 +23,7 @@ mod support;
 use rmcp::ServiceExt as _;
 use rmcp::model::CallToolRequestParams;
 use rmcp::transport::StreamableHttpClientTransport;
-use ruprogress_mcp::limits::{MAX_HTTP_REQUEST_BODY_BYTES, UPLOAD_FILE_MAX_BYTES};
+use ruprogress_mcp::policy::limits::{MAX_HTTP_REQUEST_BODY_BYTES, UPLOAD_FILE_MAX_BYTES};
 use serde_json::json;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, ResponseTemplate};

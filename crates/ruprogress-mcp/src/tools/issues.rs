@@ -40,7 +40,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::to_tool_error;
-use crate::limits;
+use crate::policy::limits;
 use crate::render::Boundary;
 use crate::server::RedmineMcp;
 use crate::tools::custom_fields::{

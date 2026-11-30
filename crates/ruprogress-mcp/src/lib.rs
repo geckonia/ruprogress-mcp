@@ -12,10 +12,10 @@ pub mod auth;
 pub mod config;
 pub mod error;
 mod health;
-pub mod limits;
 pub mod logging;
 mod oauth;
 mod panic_guard;
+pub mod policy;
 // `#[doc(hidden)] pub`, not private: `benches/ratelimit.rs` needs
 // `ratelimit::Limiter`/`Decision`.
 #[doc(hidden)]

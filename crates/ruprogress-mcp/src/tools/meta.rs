@@ -7,7 +7,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::config::{AuthMode, PluginFlags, TransportConfig};
-use crate::limits::max_inline_upload_bytes;
+use crate::policy::limits::max_inline_upload_bytes;
 use crate::render::Boundary;
 use crate::server::RedmineMcp;
 use crate::tools::output;
