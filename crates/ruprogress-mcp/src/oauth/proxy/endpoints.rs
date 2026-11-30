@@ -26,13 +26,13 @@ use serde_json::json;
 use url::Url;
 
 use super::pkce;
-use super::redirect::RedirectPolicy;
 use super::store::{
     ProxyState, RedeemOutcome, RefreshOutcome, Transaction, UpstreamTokenSet, expires_after,
 };
 use crate::auth::oauth::TokenVerifier;
 use crate::config::OAuthConfig;
-use crate::oauth::scopes;
+use crate::policy::redirect::RedirectPolicy;
+use crate::policy::scopes;
 
 /// Every response (success or error) carries `Cache-Control: no-store` —
 /// set directly rather than via a router layer, so it holds regardless of
@@ -1188,7 +1188,7 @@ mod tests {
         let state = RegisterState {
             proxy: Arc::new(ProxyState::new()),
             redirects: Arc::new(RedirectPolicy::Patterns(vec![
-                super::super::redirect::RedirectPattern::parse("https://app.example.com/*")
+                crate::policy::redirect::RedirectPattern::parse("https://app.example.com/*")
                     .expect("valid pattern"),
             ])),
         };

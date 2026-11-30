@@ -15,8 +15,8 @@ use secrecy::SecretString;
 use serde_json::json;
 use url::Url;
 
-use crate::limits::MAX_HTTP_REQUEST_BODY_BYTES;
-use crate::logging::LogFormat;
+use crate::policy::limits::MAX_HTTP_REQUEST_BODY_BYTES;
+use crate::policy::log_format::LogFormat;
 
 /// The injected source of configuration: everything `from_map` reads from.
 pub type EnvMap = BTreeMap<String, String>;
@@ -172,7 +172,7 @@ pub struct OAuthConfig {
     /// authorization-server metadata document is served.
     pub discovery_as: DiscoveryAs,
     /// The `scopes_supported` both discovery documents advertise: the
-    /// current mode's [`crate::oauth::scopes::advertised`] set, optionally
+    /// current mode's [`crate::policy::scopes::advertised`] set, optionally
     /// narrowed by `REDMINE_MCP_SCOPES`.
     pub scopes: Vec<&'static str>,
     /// `REDMINE_OAUTH_SCOPE_ENFORCEMENT`: whether `tools/list` filtering and
@@ -199,7 +199,7 @@ pub struct OAuthProxyConfig {
     /// `resource.introspect_client_secret`.
     pub upstream_client_secret: SecretString,
     /// `REDMINE_MCP_ALLOWED_CLIENT_REDIRECT_URIS` (P7).
-    pub redirects: crate::oauth::proxy::redirect::RedirectPolicy,
+    pub redirects: crate::policy::redirect::RedirectPolicy,
 }
 
 /// `REDMINE_OAUTH_DISCOVERY_AS` (D3): which authorization server this
@@ -1093,7 +1093,7 @@ fn parse_scopes(vars: &EnvMap, full: Vec<&'static str>) -> Result<Vec<&'static s
     let Some(raw) = optional(vars, "REDMINE_MCP_SCOPES") else {
         return Ok(full);
     };
-    crate::oauth::scopes::narrow(&full, &raw).map_err(|because| ConfigError::Invalid {
+    crate::policy::scopes::narrow(&full, &raw).map_err(|because| ConfigError::Invalid {
         var: "REDMINE_MCP_SCOPES",
         expected: "a whitespace-separated subset of the scopes this server advertises",
         because,
@@ -1216,7 +1216,7 @@ fn parse_oauth_resource(
     }
     let token_cache_ttl = parse_token_cache_ttl(vars)?;
     let discovery_as = parse_discovery_as(vars)?;
-    let full_scopes = crate::oauth::scopes::advertised(read_only, plugins.agile, plugins.tags);
+    let full_scopes = crate::policy::scopes::advertised(read_only, plugins.agile, plugins.tags);
     let scopes = parse_scopes(vars, full_scopes)?;
     let scope_enforcement = parse_scope_enforcement(vars)?;
     Ok(OAuthConfig {
@@ -1269,8 +1269,8 @@ fn parse_upstream_client(
 /// [`RedirectPattern::parse`].
 fn parse_redirect_policy(
     vars: &EnvMap,
-) -> Result<crate::oauth::proxy::redirect::RedirectPolicy, ConfigError> {
-    use crate::oauth::proxy::redirect::{RedirectPattern, RedirectPolicy};
+) -> Result<crate::policy::redirect::RedirectPolicy, ConfigError> {
+    use crate::policy::redirect::{RedirectPattern, RedirectPolicy};
 
     const VAR: &str = "REDMINE_MCP_ALLOWED_CLIENT_REDIRECT_URIS";
     let Some(raw) = optional(vars, VAR) else {

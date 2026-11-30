@@ -61,8 +61,8 @@ impl From<CliTransport> for TransportKind {
 /// (mirroring `log_level`, both of which must run before `Config::from_map`
 /// so its own startup warnings land under the installed subscriber) — see
 /// `Config::log_format`'s doc comment.
-fn init_tracing(log_level: Option<&str>, format: ruprogress_mcp::logging::LogFormat) {
-    use ruprogress_mcp::logging::LogFormat;
+fn init_tracing(log_level: Option<&str>, format: ruprogress_mcp::policy::log_format::LogFormat) {
+    use ruprogress_mcp::policy::log_format::LogFormat;
 
     let requested = log_level.map_or_else(
         || std::env::var("RUST_LOG").unwrap_or_else(|_| "info".to_string()),
@@ -302,7 +302,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let log_format = std::env::var("REDMINE_MCP_LOG_FORMAT")
         .ok()
-        .and_then(|value| ruprogress_mcp::logging::LogFormat::parse(&value))
+        .and_then(|value| ruprogress_mcp::policy::log_format::LogFormat::parse(&value))
         .unwrap_or_default();
     init_tracing(cli.log_level.as_deref(), log_format);
 

@@ -209,7 +209,7 @@ pub static TOOL_SCOPES: &[(&str, ScopeRule)] = &[
     ("manage_contact", ScopeRule::Fixed(&[])),
     // DMSF plugin: unlike the three families above, its scopes were already
     // committed in the OAuth discovery documents before this tool existed
-    // (`oauth/scopes.rs`'s `view_documents`/`add_documents`/
+    // (`policy/scopes.rs`'s `view_documents`/`add_documents`/
     // `edit_documents`, unconditionally advertised, not gated behind
     // REDMINE_DMSF_ENABLED) — the one family P6 does not apply to.
     (

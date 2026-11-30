@@ -44,7 +44,7 @@ fn raw_client() -> reqwest::Client {
 
 /// The `scopes_supported` a discovery document advertises for `harness`'s
 /// configuration — the same field `oauth_discovery.rs` exercises, reused
-/// here rather than reaching into `oauth::scopes::advertised` directly
+/// here rather than reaching into `policy::scopes::advertised` directly
 /// (that module stays crate-private).
 async fn scopes_supported(harness: &support::HttpHarness) -> BTreeSet<String> {
     let doc: Value = raw_client()

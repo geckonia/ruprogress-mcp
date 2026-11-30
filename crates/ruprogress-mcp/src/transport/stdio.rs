@@ -12,7 +12,9 @@ use rmcp::ServiceExt as _;
 use rmcp::transport::async_rw::AsyncRwTransport;
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use crate::limits::{ISSUE_UPLOADS_MAX_TOTAL_BYTES, JSON_RPC_ENVELOPE_BYTES, base64_encoded_len};
+use crate::policy::limits::{
+    ISSUE_UPLOADS_MAX_TOTAL_BYTES, JSON_RPC_ENVELOPE_BYTES, base64_encoded_len,
+};
 use crate::server::RedmineMcp;
 
 /// Largest single JSON-RPC line accepted on stdio. rmcp drops longer lines

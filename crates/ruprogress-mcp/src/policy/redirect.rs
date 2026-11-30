@@ -5,7 +5,7 @@
 //! (scheme, host, port, path prefix); matching a candidate redirect URI is
 //! then a comparison over those components, never a glob over the raw
 //! string. `RedirectPolicy::permits` additionally runs the unconditional
-//! floor checks from [`validate_floor`] before consulting any pattern —
+//! floor checks from `validate_floor` before consulting any pattern —
 //! those checks apply even under [`RedirectPolicy::Any`].
 
 use std::net::IpAddr;
@@ -46,10 +46,6 @@ enum PathMatch {
 }
 
 /// One parsed entry of `REDMINE_MCP_ALLOWED_CLIENT_REDIRECT_URIS` (C4).
-/// `pub`, not `pub(crate)`: it appears in a field of the `pub`
-/// `OAuthProxyConfig` (`oauth`'s own module is private, so this is not
-/// actually nameable from outside the crate either way — `pub` here just
-/// keeps rustc's public-interface lint satisfied).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RedirectPattern {
     scheme: &'static str,
@@ -196,7 +192,7 @@ pub enum RedirectPolicy {
     /// matcher, not two.
     Loopback,
     /// The literal `*`: no pattern restriction beyond the unconditional
-    /// floor in [`validate_floor`].
+    /// floor in `validate_floor`.
     Any,
     Patterns(Vec<RedirectPattern>),
 }
