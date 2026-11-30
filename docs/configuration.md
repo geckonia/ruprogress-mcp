@@ -65,7 +65,7 @@ Ignored entirely on `--transport stdio`.
 Both allowlists reject a value that is set but contains no usable entries
 (`" , "`): "set, but empty" must not silently become "unset", because an empty
 `Host` allowlist means *allow every host*.
-| `REDMINE_MCP_MAX_REQUEST_BODY_BYTES` | no | `4194304` (4 MiB) | 1 KiB – 64 MiB. Enforced while streaming the body, so `Content-Length` cannot be lied about; oversized payloads get `413`. |
+| `REDMINE_MCP_MAX_REQUEST_BODY_BYTES` | no | `4194304` (4 MiB) | 1 KiB – 68 MiB. Enforced while streaming the body, so `Content-Length` cannot be lied about; oversized payloads get `413`. Also bounds the inline `content_base64` size: `get_mcp_server_info` reports it as `max_inline_upload_bytes` (about 2.25 MiB at the default, the full 50 MiB at the maximum). Each in-flight request can buffer up to this many bytes. |
 | `HEALTH_INTROSPECTION_TTL_SECONDS` | no | `30` | 0–3600. How long a `/readyz` Redmine probe stays cached. `0` disables caching. |
 | `PUBLIC_SCHEME` | no | `https` if `PUBLIC_PORT` is `443`, else `http` | `http` or `https`. Feeds the origin used to build `/files/{uuid}` attachment URLs (`public_base`); has no effect on the `Host` allowlist. |
 | `REDMINE_MCP_RATE_LIMIT_ENABLED` | no | `true` | `false` restores pre-9.2 behaviour exactly — no limiter is constructed and no request is ever rejected for rate. |
@@ -172,11 +172,16 @@ byte count, before the full decode buffer is allocated; a `file_path` upload
 is refused with `PATH_NOT_ALLOWED` — never a path or existence detail —
 unless it resolves inside `ATTACHMENTS_DIR` or a `REDMINE_MCP_UPLOAD_FILE_ROOTS`
 entry. `uploads[]` additionally shares a 100 MiB aggregate budget across all
-its items (both sources) for one call. On the HTTP transport,
-`REDMINE_MCP_MAX_REQUEST_BODY_BYTES` is an additional *outer* bound on the
-whole request body. On stdio, each JSON-RPC message is bounded at a fixed
-144 MiB, sized above the largest upload budget; the transport drops a longer
-message without replying.
+its items (both sources) for one call.
+
+The largest inline `content_base64` file also depends on the transport (the
+`max_inline_upload_bytes` field of `get_mcp_server_info`). On the HTTP
+transport, `REDMINE_MCP_MAX_REQUEST_BODY_BYTES` bounds the whole request body,
+so the inline limit is about 2.25 MiB at the default and the full 50 MiB from
+a 68 MiB body cap; the 100 MiB `uploads[]` total is reachable over HTTP only
+through `file_path` items. On stdio, each JSON-RPC message is bounded at a
+fixed 144 MiB, sized above the largest upload budget, so the full 50 MiB
+fits inline; the transport drops a longer message without replying.
 
 ## Exposing the server on a network
 
