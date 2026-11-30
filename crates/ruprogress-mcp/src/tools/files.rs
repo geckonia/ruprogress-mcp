@@ -24,18 +24,12 @@ use tokio::io::AsyncWriteExt as _;
 use crate::attachments::{AttachmentStore, Reservation, ReserveError, StoredFile};
 use crate::config::TransportConfig;
 use crate::error::to_tool_error;
+use crate::limits::UPLOAD_FILE_MAX_BYTES;
 use crate::render::Boundary;
 use crate::server::RedmineMcp;
 use crate::tools::discovery::{ProjectRef, resolve_project_ref};
 use crate::tools::issues::{IdNameOut, id_name_out};
 use crate::tools::output::{self, ContentUrlRewrite, ErrorCode, err};
-
-/// `upload_file`'s own per-file cap for the `file_path` source: independent
-/// of `ATTACHMENT_MAX_DOWNLOAD_BYTES`, which bounds the opposite direction
-/// (Redmine → local disk). Matches the tool contract's documented 50 MiB
-/// limit; not configurable, since it is a fixed property
-/// of this server's `upload_file` implementation, not a deployment choice.
-pub(crate) const UPLOAD_FILE_MAX_BYTES: u64 = 50 * 1024 * 1024;
 
 // --- get_redmine_attachment ---
 
@@ -145,7 +139,7 @@ fn path_not_allowed() -> CallToolResult {
 /// `content_base64` decode or an oversize `file_path` read, naming which
 /// limit was hit: `limit == UPLOAD_FILE_MAX_BYTES` is this server's
 /// per-file cap, anything smaller is the caller's remaining
-/// `uploads[]` aggregate budget (see `issues.rs::ISSUE_UPLOADS_MAX_TOTAL_BYTES`)
+/// `uploads[]` aggregate budget (see `crate::limits::ISSUE_UPLOADS_MAX_TOTAL_BYTES`)
 /// — the exact byte count is always in the message, so the distinction is
 /// about which knob to reach for, not a rounded description.
 ///

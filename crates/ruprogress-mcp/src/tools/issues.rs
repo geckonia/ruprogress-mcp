@@ -40,6 +40,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::to_tool_error;
+use crate::limits;
 use crate::render::Boundary;
 use crate::server::RedmineMcp;
 use crate::tools::custom_fields::{
@@ -1590,14 +1591,6 @@ enum IssueUploadOutcome {
     InBand(CallToolResult),
 }
 
-/// Caps how many decoded/read bytes one `create_redmine_issue`/
-/// `update_redmine_issue` call may retain across all of `uploads[]`
-/// (`content_base64` and `file_path` items alike) before the first
-/// `mint_upload_token`. Without this, the existing 10-item cap alone still
-/// let one call buffer up to 10 × `UPLOAD_FILE_MAX_BYTES` ≈ 500 MiB of
-/// decoded bytes; this bounds the same call to ≈ 100 MiB.
-pub(crate) const ISSUE_UPLOADS_MAX_TOTAL_BYTES: u64 = 100 * 1024 * 1024;
-
 /// Bounds how many `GET /attachments/{id}.json` requests `fetch_attachments`
 /// has in flight at once. `uploads[]` is capped at 10 items, so this only
 /// ever shortens 2-4 sequential phases into 1.
@@ -1704,10 +1697,10 @@ async fn resolve_and_mint_issue_uploads(
         )));
     }
 
-    let mut remaining = ISSUE_UPLOADS_MAX_TOTAL_BYTES;
+    let mut remaining = limits::ISSUE_UPLOADS_MAX_TOTAL_BYTES;
     let mut resolved = Vec::with_capacity(uploads.len());
     for (idx, item) in uploads.into_iter().enumerate() {
-        let max_bytes = remaining.min(files::UPLOAD_FILE_MAX_BYTES);
+        let max_bytes = remaining.min(limits::UPLOAD_FILE_MAX_BYTES);
         let (bytes, filename, description) =
             resolve_issue_upload(roots, store_dir, idx, item, max_bytes).await?;
         // `resolve_issue_upload` already bounded `bytes.len()` by
