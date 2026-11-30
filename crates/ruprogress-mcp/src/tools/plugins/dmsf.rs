@@ -27,6 +27,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::to_tool_error;
+use crate::limits;
 use crate::render::Boundary;
 use crate::server::RedmineMcp;
 use crate::tools::custom_fields::{CustomFieldEntry, custom_field_entries_to_write};
@@ -375,7 +376,7 @@ impl RedmineMcp {
                     match files::decode_upload_base64(
                         "manage_document",
                         &b64,
-                        files::UPLOAD_FILE_MAX_BYTES,
+                        limits::UPLOAD_FILE_MAX_BYTES,
                     ) {
                         Ok(bytes) => bytes,
                         Err(files::Base64UploadError::Malformed(e)) => {
@@ -395,7 +396,7 @@ impl RedmineMcp {
                         &self.inner.config.attachments.upload_file_roots,
                         store.dir(),
                         "manage_document",
-                        files::UPLOAD_FILE_MAX_BYTES,
+                        limits::UPLOAD_FILE_MAX_BYTES,
                         &raw_path,
                     )
                     .await

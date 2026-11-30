@@ -12,6 +12,7 @@ pub mod auth;
 pub mod config;
 pub mod error;
 mod health;
+pub mod limits;
 pub mod logging;
 mod oauth;
 mod panic_guard;

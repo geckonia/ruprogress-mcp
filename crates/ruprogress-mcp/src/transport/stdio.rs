@@ -12,15 +12,16 @@ use rmcp::ServiceExt as _;
 use rmcp::transport::async_rw::AsyncRwTransport;
 use tokio::io::{AsyncRead, AsyncWrite};
 
+use crate::limits::{ISSUE_UPLOADS_MAX_TOTAL_BYTES, JSON_RPC_ENVELOPE_BYTES, base64_encoded_len};
 use crate::server::RedmineMcp;
-use crate::tools::issues::ISSUE_UPLOADS_MAX_TOTAL_BYTES;
 
 /// Largest single JSON-RPC line accepted on stdio. rmcp drops longer lines
 /// without replying, so this must stay above the largest base64 upload request.
 pub const MAX_LINE_BYTES: usize = 144 * 1024 * 1024;
 
 const _: () = assert!(
-    MAX_LINE_BYTES as u64 > ISSUE_UPLOADS_MAX_TOTAL_BYTES.div_ceil(3) * 4 + 1024 * 1024,
+    MAX_LINE_BYTES as u64
+        > base64_encoded_len(ISSUE_UPLOADS_MAX_TOTAL_BYTES) + JSON_RPC_ENVELOPE_BYTES,
     "MAX_LINE_BYTES must exceed the uploads[] aggregate budget as base64 plus JSON overhead"
 );
 
