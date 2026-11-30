@@ -439,6 +439,7 @@ async fn get_mcp_server_info_reports_current_user_null_when_redmine_unreachable(
     assert_eq!(body["read_only_mode"], false);
     assert_eq!(body["auth_mode"], "legacy");
     assert_eq!(body["server_version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(body["max_inline_upload_bytes"], 52_428_800);
     assert_eq!(
         body["plugin_flags"],
         json!({

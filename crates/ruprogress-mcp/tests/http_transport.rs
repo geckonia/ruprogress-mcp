@@ -103,6 +103,7 @@ async fn get_mcp_server_info_reports_the_http_transport() {
     let body: serde_json::Value =
         serde_json::from_str(text.lines().last().unwrap()).expect("last block is the JSON body");
     assert_eq!(body["transport"], "http");
+    assert_eq!(body["max_inline_upload_bytes"], 2_359_296);
     // The bind address and MCP path are for operators, not for the model.
     let rendered = body.to_string();
     assert!(!rendered.contains("127.0.0.1"), "{rendered}");
