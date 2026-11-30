@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.13.0](https://github.com/geckonia/ruprogress-mcp/compare/v0.12.2...v0.13.0) - 2026-11-30
+## [1.0.0](https://github.com/geckonia/ruprogress-mcp/compare/v0.12.2...v1.0.0) - 2026-11-30
 
 ### Added
 
