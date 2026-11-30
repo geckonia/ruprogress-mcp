@@ -23,6 +23,7 @@ mod support;
 use rmcp::ServiceExt as _;
 use rmcp::model::CallToolRequestParams;
 use rmcp::transport::StreamableHttpClientTransport;
+use ruprogress_mcp::limits::{MAX_HTTP_REQUEST_BODY_BYTES, UPLOAD_FILE_MAX_BYTES};
 use serde_json::json;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, ResponseTemplate};
@@ -834,4 +835,76 @@ async fn cleanup_attachment_files_still_works_in_read_only_mode() {
     .await;
     let result = call_tool(&h, "cleanup_attachment_files", json!({})).await;
     assert_eq!(result.is_error, Some(false));
+}
+
+/// Raw JSON-RPC `tools/call` over the stateless HTTP transport, so the
+/// request-body cap is exercised end to end (no MCP client in the way).
+async fn http_upload_file(h: &support::HttpHarness, raw_len: u64) -> reqwest::Response {
+    let raw = vec![b'A'; usize::try_from(raw_len).expect("fits usize")];
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": "upload_file",
+            "arguments": {
+                "project_id": 1,
+                "filename": "big.bin",
+                "content_base64": base64_of(&raw),
+            }
+        }
+    });
+    reqwest::Client::new()
+        .post(h.mcp_url())
+        .header("accept", "application/json, text/event-stream")
+        .json(&body)
+        .send()
+        .await
+        .expect("raw POST should reach the server")
+}
+
+async fn http_harness_at_body_ceiling() -> support::HttpHarness {
+    support::http_harness(&[(
+        "REDMINE_MCP_MAX_REQUEST_BODY_BYTES",
+        &MAX_HTTP_REQUEST_BODY_BYTES.to_string(),
+    )])
+    .await
+}
+
+#[tokio::test]
+async fn upload_file_at_the_per_file_limit_reaches_the_tool_over_http() {
+    let h = http_harness_at_body_ceiling().await;
+    mock_upload_flow(&h.redmine, 99, "big.bin").await;
+
+    let response = http_upload_file(&h, UPLOAD_FILE_MAX_BYTES).await;
+    assert_eq!(response.status(), 200);
+    let body: serde_json::Value = response.json().await.expect("JSON-RPC response");
+    assert_ne!(body["result"]["isError"], true, "{body}");
+
+    let requests = h.redmine.received_requests().await.unwrap_or_default();
+    let uploads: Vec<_> = requests
+        .iter()
+        .filter(|r| r.method.as_str() == "POST" && r.url.path() == "/uploads.json")
+        .collect();
+    assert_eq!(uploads.len(), 1, "{requests:?}");
+    assert_eq!(uploads[0].body.len() as u64, UPLOAD_FILE_MAX_BYTES);
+}
+
+#[tokio::test]
+async fn upload_file_over_the_per_file_limit_is_in_band_over_http() {
+    let h = http_harness_at_body_ceiling().await;
+    let upload_mock = Mock::given(method("POST"))
+        .and(path("/uploads.json"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0);
+    h.redmine.register(upload_mock).await;
+
+    let response = http_upload_file(&h, UPLOAD_FILE_MAX_BYTES + 1).await;
+    assert_eq!(response.status(), 200);
+    let body: serde_json::Value = response.json().await.expect("JSON-RPC response");
+    assert_eq!(body["result"]["isError"], true, "{body}");
+    assert_eq!(
+        body["result"]["structuredContent"]["code"], "FILE_TOO_LARGE",
+        "{body}"
+    );
 }

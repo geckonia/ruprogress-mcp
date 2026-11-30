@@ -28,6 +28,16 @@ pub const fn base64_encoded_len(raw: u64) -> u64 {
     raw.div_ceil(3).saturating_mul(4)
 }
 
+/// Largest `REDMINE_MCP_MAX_REQUEST_BODY_BYTES` the HTTP transport accepts:
+/// enough for one file of [`UPLOAD_FILE_MAX_BYTES`] sent inline as base64.
+pub const MAX_HTTP_REQUEST_BODY_BYTES: usize = 68 * 1024 * 1024;
+
+const _: () = assert!(
+    MAX_HTTP_REQUEST_BODY_BYTES as u64
+        >= base64_encoded_len(UPLOAD_FILE_MAX_BYTES) + JSON_RPC_ENVELOPE_BYTES,
+    "MAX_HTTP_REQUEST_BODY_BYTES must fit a per-file upload as base64 plus JSON overhead"
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

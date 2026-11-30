@@ -15,6 +15,7 @@ use secrecy::SecretString;
 use serde_json::json;
 use url::Url;
 
+use crate::limits::MAX_HTTP_REQUEST_BODY_BYTES;
 use crate::logging::LogFormat;
 
 /// The injected source of configuration: everything `from_map` reads from.
@@ -330,7 +331,6 @@ const DEFAULT_MAX_RESPONSE_BYTES: usize = 256 * 1024;
 const DEFAULT_SERVER_PORT: u16 = 8000;
 const DEFAULT_MAX_REQUEST_BODY_BYTES: usize = 4 * 1024 * 1024;
 const MIN_MAX_REQUEST_BODY_BYTES: usize = 1024;
-const MAX_MAX_REQUEST_BODY_BYTES: usize = 64 * 1024 * 1024;
 const MAX_HEALTH_TTL_SECONDS: u64 = 3600;
 /// rmcp's own default, restated here because we must never let the list go
 /// empty by accident (an empty list means "allow every host").
@@ -916,13 +916,13 @@ fn parse_http(vars: &EnvMap) -> Result<HttpConfig, ConfigError> {
         Some(raw) => {
             let invalid = |because: String| ConfigError::Invalid {
                 var: "REDMINE_MCP_MAX_REQUEST_BODY_BYTES",
-                expected: "a byte count between 1024 and 67108864",
+                expected: "a byte count between 1024 and 71303168",
                 because,
             };
             let bytes: usize = raw.parse().map_err(|_| {
                 invalid("the value could not be parsed as a byte count".to_string())
             })?;
-            if !(MIN_MAX_REQUEST_BODY_BYTES..=MAX_MAX_REQUEST_BODY_BYTES).contains(&bytes) {
+            if !(MIN_MAX_REQUEST_BODY_BYTES..=MAX_HTTP_REQUEST_BODY_BYTES).contains(&bytes) {
                 return Err(invalid(format!("{bytes} is outside the accepted range")));
             }
             bytes
@@ -3357,6 +3357,15 @@ mod tests {
     fn max_request_body_bytes_is_range_checked() {
         assert!(http(&[("REDMINE_MCP_MAX_REQUEST_BODY_BYTES", "512")]).is_err());
         assert!(http(&[("REDMINE_MCP_MAX_REQUEST_BODY_BYTES", "134217728")]).is_err());
+        let ceiling = MAX_HTTP_REQUEST_BODY_BYTES.to_string();
+        let cfg = http(&[("REDMINE_MCP_MAX_REQUEST_BODY_BYTES", &ceiling)]).expect("ceiling");
+        assert_eq!(cfg.max_request_body_bytes, MAX_HTTP_REQUEST_BODY_BYTES);
+        let over = (MAX_HTTP_REQUEST_BODY_BYTES + 1).to_string();
+        let err = http(&[("REDMINE_MCP_MAX_REQUEST_BODY_BYTES", &over)]).expect_err("ceiling + 1");
+        assert!(
+            matches!(&err, ConfigError::Invalid { expected, .. } if expected.contains(&ceiling)),
+            "{err:?}"
+        );
         assert!(http(&[("REDMINE_MCP_MAX_REQUEST_BODY_BYTES", "lots")]).is_err());
         let cfg = http(&[("REDMINE_MCP_MAX_REQUEST_BODY_BYTES", "65536")]).expect("in range");
         assert_eq!(cfg.max_request_body_bytes, 65536);
