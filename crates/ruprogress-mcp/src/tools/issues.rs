@@ -743,7 +743,8 @@ pub(crate) struct IssueUploadParams {
     #[serde(default)]
     pub(crate) filename: Option<String>,
     /// Raw file bytes, base64-encoded. Exactly one of `content_base64`/
-    /// `file_path` must be set.
+    /// `file_path` must be set. Over HTTP the request-body cap can limit this
+    /// (`get_mcp_server_info`: `max_inline_upload_bytes`): use `file_path`.
     #[serde(default)]
     pub(crate) content_base64: Option<String>,
     /// Absolute path to a file already on this server: inside
