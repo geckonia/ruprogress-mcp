@@ -6,7 +6,8 @@ use rmcp::{ErrorData as McpError, RoleServer, tool, tool_router};
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use crate::config::{AuthMode, PluginFlags};
+use crate::config::{AuthMode, PluginFlags, TransportConfig};
+use crate::limits::max_inline_upload_bytes;
 use crate::render::Boundary;
 use crate::server::RedmineMcp;
 use crate::tools::output;
@@ -48,6 +49,9 @@ pub(crate) struct ServerInfoOutput {
     pub(crate) redmine_version: Option<String>,
     /// Set when the declared version is below its series' safe patch level.
     pub(crate) redmine_version_advisory: Option<String>,
+    /// Largest file, in decoded bytes, that fits inline as `content_base64`
+    /// in one request on this transport. Send larger files as `file_path`.
+    pub(crate) max_inline_upload_bytes: u64,
 }
 
 #[tool_router(router = meta_tool_router, vis = "pub(crate)")]
@@ -92,6 +96,11 @@ impl RedmineMcp {
             }
         };
 
+        let frame_bytes = match &self.inner.config.transport {
+            TransportConfig::Stdio => crate::transport::stdio::MAX_LINE_BYTES as u64,
+            TransportConfig::Http(http) => http.max_request_body_bytes as u64,
+        };
+
         let output = ServerInfoOutput {
             server_version: env!("CARGO_PKG_VERSION").to_string(),
             read_only_mode: self.inner.config.read_only,
@@ -113,6 +122,7 @@ impl RedmineMcp {
             active_sessions,
             redmine_version: self.inner.config.redmine.version.map(|v| v.to_string()),
             redmine_version_advisory: self.inner.config.redmine_version_advisory(),
+            max_inline_upload_bytes: max_inline_upload_bytes(frame_bytes),
         };
         Ok(output::ok(&output, self.output_caps()))
     }
