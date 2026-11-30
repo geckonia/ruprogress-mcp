@@ -29,3 +29,4 @@
   - [0007: JSON Schema `format` normalization](adr/0007-json-schema-format-normalization.md)
   - [0008: `oauth` resource server](adr/0008-oauth-resource-server.md)
   - [0009: `oauth-proxy` authorization server](adr/0009-oauth-proxy-authorization-server.md)
+  - [0010: `policy` leaf module](adr/0010-policy-leaf-module.md)
