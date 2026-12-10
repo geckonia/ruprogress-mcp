@@ -7,7 +7,7 @@ ignore  = [{ id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; transitive
 [licenses]
 version = 2
 allow   = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception",
-           "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib",
+           "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib",
            # webpki-root-certs (via rustls-platform-verifier, pulled in by
            # reqwest's rustls TLS backend) redistributes Mozilla's root
            # certificate bundle under this license. Permissive; reviewed
@@ -21,6 +21,13 @@ wildcards            = "deny"
 # version pin (both crates always release together); cargo-deny otherwise
 # flags that as an unbounded "wildcard" dependency.
 allow-wildcard-paths = true
+# Upstream ecosystem transitions; each skip drops out of use once the older
+# copy leaves the tree, and cargo-deny then warns that the entry is unmatched.
+skip = [
+    { crate = "syn@2",              reason = "proc-macro crates (tracing-attributes, zerocopy-derive, jni-macros) still build on syn 2" },
+    { crate = "windows-sys@0.61",   reason = "tokio, mio, socket2 and rustls-platform-verifier lag the windows-sys 0.101 used by clap's anstyle crates" },
+    { crate = "windows-link@0.2",   reason = "follows the windows-sys 0.61 users" },
+]
 
 [sources]
 unknown-registry = "deny"
