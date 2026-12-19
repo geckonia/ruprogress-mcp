@@ -1,0 +1,29 @@
+name: toolchain-pin
+
+on:
+  schedule:
+    - cron: "0 7 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  toolchain-pin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Every workflow pins the v1 tag commit; the tag is immutable
+      # and Dependabot tracks it, so the age limit is zero.
+      - uses: geckonia/shared-ci-actions/toolchain-pin@0bd108e0a7304fb5877eb2b58d2c0a04683d8e8b # v1.3.0
+        with:
+          max-age-days: "0"
+          branch: v1
+          token: ${{ github.token }}

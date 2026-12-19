@@ -1,0 +1,5 @@
+[default.extend-words]
+# Established identifiers and prose in this repository.
+unparseable = "unparseable"
+unparented = "unparented"
+mis = "mis"

@@ -1,0 +1,31 @@
+name: debug-rerun
+
+# Re-runs failed CI jobs once with debug logging. Release workflows
+# stay off the watched list: a failed release re-run could re-publish.
+# A workflow_run workflow only fires from the default branch.
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  rerun-failed:
+    if: >-
+      ${{ (github.event.workflow_run.conclusion == 'failure'
+      || github.event.workflow_run.conclusion == 'timed_out')
+      && github.event.workflow_run.run_attempt == 1
+      && github.event.workflow_run.name != 'debug-rerun' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: geckonia/shared-ci-actions/debug-rerun@0bd108e0a7304fb5877eb2b58d2c0a04683d8e8b # v1.3.0
+        with:
+          token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.event.workflow_run.id }}
+          conclusion: ${{ github.event.workflow_run.conclusion }}
+          run-attempt: ${{ github.event.workflow_run.run_attempt }}
+          workflow-name: ${{ github.event.workflow_run.name }}
