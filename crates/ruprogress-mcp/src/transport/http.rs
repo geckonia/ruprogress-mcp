@@ -388,8 +388,8 @@ pub fn router(server: RedmineMcp, cfg: &HttpConfig, service_ct: CancellationToke
 
     // Merged outside `mcp_route`, so the bearer-auth layer above never sees
     // these: RFC 9728/8414 metadata must be reachable with no token (O8,
-    // D6), and `/revoke` (`oauth` mode only for now — `oauth-proxy` needs
-    // mode-specific semantics of its own before it can be mounted there)
+    // D6), and `/revoke` (`oauth` mode only; `oauth-proxy` needs
+    // mode-specific semantics of its own before it can mount there)
     // likewise authenticates its own caller rather than needing one.
     if let Some((config, client, verifier, oauth, mode)) = discovery {
         router = router.merge(well_known_routes(config, oauth, &cfg.mcp_path, mode));

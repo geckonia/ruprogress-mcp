@@ -8,7 +8,7 @@
 //! `ServerConfig::instructions` (see `server.rs`), not repeated in every tool
 //! response.
 
-/// Per-response random nonce used to delimit untrusted content. A fixed
+/// Per-response random nonce delimiting untrusted content. A static
 /// delimiter can be forged by anyone who reads the source; a nonce cannot.
 #[derive(Debug)]
 pub struct Boundary {

@@ -52,7 +52,7 @@ impl Bucket {
         // `checked_duration_since` rather than `now - self.updated_at`:
         // `now` is caller-supplied (tests step it explicitly), so it is not
         // guaranteed to be monotonically increasing relative to the bucket's
-        // own clock reads. Treat a `now` that appears to be in the past as
+        // own clock reads. A `now` before the last update counts as
         // "no time elapsed" rather than panicking or wrapping.
         let elapsed = now
             .checked_duration_since(self.updated_at)

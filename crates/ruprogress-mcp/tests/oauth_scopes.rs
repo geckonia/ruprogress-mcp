@@ -3,9 +3,8 @@
 //! is a registered route or explicitly deferred, every scope the map
 //! enforces is advertised, a read-only deployment leaves every surviving
 //! tool reachable with `READ_SCOPES` alone, and `admin` is never a
-//! requirement. These assertions were each hand-verified to fail when the
-//! map was deliberately broken (a scope removed from one `TOOL_SCOPES`
-//! entry, an `admin` requirement added), then reverted.
+//! requirement. Each assertion fails on a broken map: a scope missing
+//! from a `TOOL_SCOPES` entry, or an `admin` requirement added.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

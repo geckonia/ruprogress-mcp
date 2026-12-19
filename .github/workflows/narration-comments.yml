@@ -21,8 +21,4 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      # Diff scan: the tree scan flags pre-existing comments; widening
-      # to both needs those fixed first.
       - uses: geckonia/shared-ci-actions/narration-check@0bd108e0a7304fb5877eb2b58d2c0a04683d8e8b # v1.3.0
-        with:
-          scan: diff
