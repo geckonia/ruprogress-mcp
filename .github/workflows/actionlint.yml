@@ -1,0 +1,27 @@
+---
+name: actionlint
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  actionlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No shell scripts in this repository; an empty glob list skips
+      # the shellcheck step instead of failing on unmatched globs.
+      - uses: geckonia/shared-ci-actions/actionlint@0bd108e0a7304fb5877eb2b58d2c0a04683d8e8b # v1.3.0
+        with:
+          shellcheck-globs: ""

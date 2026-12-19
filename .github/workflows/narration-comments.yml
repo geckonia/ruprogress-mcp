@@ -1,0 +1,28 @@
+---
+name: narration-comments
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  narration-comments:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # Diff scan: the tree scan flags pre-existing comments; widening
+      # to both needs those fixed first.
+      - uses: geckonia/shared-ci-actions/narration-check@0bd108e0a7304fb5877eb2b58d2c0a04683d8e8b # v1.3.0
+        with:
+          scan: diff

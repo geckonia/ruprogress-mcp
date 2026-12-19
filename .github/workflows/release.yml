@@ -42,7 +42,7 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
@@ -204,7 +204,7 @@ jobs:
           output=$(cargo publish -p redmine-client --locked 2>&1)
           status=$?
           echo "$output"
-          if [ $status -eq 0 ] || echo "$output" | grep -qE 'already (uploaded|exists)'; then
+          if [ $status -eq 0 ] || grep -qE 'already (uploaded|exists)' <<<"$output"; then
             exit 0
           fi
           exit $status
@@ -216,7 +216,7 @@ jobs:
           output=$(cargo publish -p ruprogress-mcp --locked 2>&1)
           status=$?
           echo "$output"
-          if [ $status -eq 0 ] || echo "$output" | grep -qE 'already (uploaded|exists)'; then
+          if [ $status -eq 0 ] || grep -qE 'already (uploaded|exists)' <<<"$output"; then
             exit 0
           fi
           exit $status
