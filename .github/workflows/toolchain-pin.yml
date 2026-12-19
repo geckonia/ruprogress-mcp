@@ -22,7 +22,7 @@ jobs:
           persist-credentials: false
       # Every workflow pins the v1 tag commit; the tag is immutable
       # and Dependabot tracks it, so the age limit is zero.
-      - uses: geckonia/shared-ci-actions/toolchain-pin@0bd108e0a7304fb5877eb2b58d2c0a04683d8e8b # v1.3.0
+      - uses: geckonia/shared-ci-actions/toolchain-pin@affd02e7a909ec5aabf96c9be067841de501fdc4 # v1.4.2
         with:
           max-age-days: "0"
           branch: v1
