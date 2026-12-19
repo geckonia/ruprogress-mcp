@@ -159,8 +159,8 @@ pub struct OAuthConfig {
     /// `REDMINE_MCP_BASE_URL`: this server's own public base URL, embedded in
     /// the `WWW-Authenticate` challenge and OAuth discovery documents.
     pub base_url: Url,
-    /// `REDMINE_INTROSPECT_CLIENT_ID`: the confidential OAuth client id used
-    /// to authenticate introspection/revocation requests to Redmine.
+    /// `REDMINE_INTROSPECT_CLIENT_ID`: confidential OAuth client id for
+    /// introspection/revocation requests to Redmine.
     pub introspect_client_id: String,
     /// `REDMINE_INTROSPECT_CLIENT_SECRET`/`_FILE`.
     pub introspect_client_secret: SecretString,
@@ -847,7 +847,7 @@ fn parse_public_scheme(
     }
 }
 
-/// Derives the origin used to build `/files/{uuid}` URLs.
+/// Origin for `/files/{uuid}` URLs.
 ///
 /// With `PUBLIC_HOST` set, builds `{PUBLIC_SCHEME}://{PUBLIC_HOST}[:{PUBLIC_PORT}]`.
 /// Without it, only a loopback bind can derive one (`http://<bind-ip>:<port>`,
