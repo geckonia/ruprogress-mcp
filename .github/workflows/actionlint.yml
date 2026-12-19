@@ -20,8 +20,5 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # No shell scripts in this repository; an empty glob list skips
-      # the shellcheck step instead of failing on unmatched globs.
-      - uses: geckonia/shared-ci-actions/actionlint@0bd108e0a7304fb5877eb2b58d2c0a04683d8e8b # v1.3.0
-        with:
-          shellcheck-globs: ""
+      # Default shellcheck globs are a clean no-op when no scripts match.
+      - uses: geckonia/shared-ci-actions/actionlint@affd02e7a909ec5aabf96c9be067841de501fdc4 # v1.4.2

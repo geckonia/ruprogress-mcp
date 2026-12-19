@@ -34,7 +34,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: geckonia/shared-ci-actions/codeql@0bd108e0a7304fb5877eb2b58d2c0a04683d8e8b # v1.3.0
+      - uses: geckonia/shared-ci-actions/codeql@affd02e7a909ec5aabf96c9be067841de501fdc4 # v1.4.2
         with:
           language: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
