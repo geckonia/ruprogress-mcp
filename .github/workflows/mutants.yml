@@ -28,7 +28,11 @@
 # scheduled run to a tenth of the organisation; the eight
 # shards run as four waves, so the wall clock is up to
 # about four hours at the job timeout while 18 runners
-# stay free. Raising max-parallel, the shard count, or a
+# stay free. Scheduled and manual runs share one
+# concurrency group on main with queue: max, so a dispatch
+# queues behind a pending weekly run instead of replacing
+# it; cancel-in-progress: false alone protects only the
+# running run. Raising max-parallel, the shard count, or a
 # cap is raising the budget: rename it above and in the
 # README together. One repository runs on one night, so
 # scheduled runs never stack across the organisation;
@@ -105,6 +109,7 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   mutants:
