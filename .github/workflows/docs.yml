@@ -26,17 +26,23 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 env:
   MDBOOK_VERSION: 0.5.4
   LINKCHECK2_VERSION: 0.13.0
   LINKCHECK2_SHA256: 17753132aaf80cf59ec109d9b776bd5cf7a75edd5cfa7f08dffb35cf22b6d21d
 
 jobs:
+  # Concurrency is per job, not per workflow: the build cancels a
+  # superseded pull request or main-push build, and a dispatched
+  # build gets a per-run group and never cancels. The deploy job
+  # below queues instead, so a Pages publish in progress always
+  # completes and the newest queued publish runs after it.
   build:
+    concurrency:
+      group: >-
+        ${{ github.workflow }}-${{ github.ref }}-${{
+        (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && 'shared' || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -73,6 +79,9 @@ jobs:
           path: target/book/html
 
   deploy:
+    concurrency:
+      group: ${{ github.workflow }}-pages
+      cancel-in-progress: false
     needs: build
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'geckonia/ruprogress-mcp'
     runs-on: ubuntu-latest

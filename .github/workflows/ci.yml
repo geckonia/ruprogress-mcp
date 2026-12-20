@@ -40,11 +40,14 @@ jobs:
       - uses: geckonia/shared-ci-actions/rust-deny@09736a5e5acd371cd7ddfba9cbc782ed0a0cc13d # v3.0.0
         with:
           all-features: "true"
-      # Repeat rust-checks calls pass no toolchain and no cache:
-      # the first call installed and asserted the toolchain and
-      # restored the cache, and both stay in place for the job.
+      # Repeat rust-checks calls pass cache: "false": the first
+      # call restored the cache and it stays in place for the
+      # job, so no repeat call restores or saves another copy.
+      # The MSRV call below installs its toolchain the same way,
+      # without a second cache generation.
       - uses: geckonia/shared-ci-actions/rust-checks@09736a5e5acd371cd7ddfba9cbc782ed0a0cc13d # v3.0.0
         with:
+          cache: "false"
           checks: test
           test-args: --workspace --all-features
       - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2
@@ -53,6 +56,7 @@ jobs:
       - run: cargo hack check --workspace --each-feature --no-dev-deps
       - uses: geckonia/shared-ci-actions/rust-checks@09736a5e5acd371cd7ddfba9cbc782ed0a0cc13d # v3.0.0
         with:
+          cache: "false"
           checks: package
           package-args: --workspace --locked
       - uses: geckonia/shared-ci-actions/read-rust-version@09736a5e5acd371cd7ddfba9cbc782ed0a0cc13d # v3.0.0
@@ -60,6 +64,7 @@ jobs:
       - uses: geckonia/shared-ci-actions/rust-checks@09736a5e5acd371cd7ddfba9cbc782ed0a0cc13d # v3.0.0
         with:
           toolchain: ${{ steps.toolchain.outputs.value }}
+          cache: "false"
           checks: check
           check-args: --workspace --all-features --locked
 
