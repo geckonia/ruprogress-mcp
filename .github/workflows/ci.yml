@@ -27,7 +27,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: geckonia/shared-ci-actions/rust-checks@e2db4ab61373c63756fc66fa072197470f514301 # v2.0.0
+      - uses: geckonia/shared-ci-actions/rust-checks@09736a5e5acd371cd7ddfba9cbc782ed0a0cc13d # v3.0.0
         with:
           toolchain: stable
           components: rustfmt,clippy
@@ -35,13 +35,13 @@ jobs:
           checks: fmt,clippy
           fmt-args: --all --check
           clippy-args: --workspace --all-targets --all-features -- -D warnings
-      - uses: geckonia/shared-ci-actions/rust-deny@e2db4ab61373c63756fc66fa072197470f514301 # v2.0.0
+      - uses: geckonia/shared-ci-actions/rust-deny@09736a5e5acd371cd7ddfba9cbc782ed0a0cc13d # v3.0.0
         with:
           all-features: "true"
       # Repeat rust-checks calls pass no toolchain and no cache:
       # the first call installed and asserted the toolchain and
       # restored the cache, and both stay in place for the job.
-      - uses: geckonia/shared-ci-actions/rust-checks@e2db4ab61373c63756fc66fa072197470f514301 # v2.0.0
+      - uses: geckonia/shared-ci-actions/rust-checks@09736a5e5acd371cd7ddfba9cbc782ed0a0cc13d # v3.0.0
         with:
           checks: test
           test-args: --workspace --all-features
@@ -49,13 +49,13 @@ jobs:
         with:
           tool: cargo-hack
       - run: cargo hack check --workspace --each-feature --no-dev-deps
-      - uses: geckonia/shared-ci-actions/rust-checks@e2db4ab61373c63756fc66fa072197470f514301 # v2.0.0
+      - uses: geckonia/shared-ci-actions/rust-checks@09736a5e5acd371cd7ddfba9cbc782ed0a0cc13d # v3.0.0
         with:
           checks: package
           package-args: --workspace --locked
-      - uses: geckonia/shared-ci-actions/read-rust-version@e2db4ab61373c63756fc66fa072197470f514301 # v2.0.0
+      - uses: geckonia/shared-ci-actions/read-rust-version@09736a5e5acd371cd7ddfba9cbc782ed0a0cc13d # v3.0.0
         id: toolchain
-      - uses: geckonia/shared-ci-actions/rust-checks@e2db4ab61373c63756fc66fa072197470f514301 # v2.0.0
+      - uses: geckonia/shared-ci-actions/rust-checks@09736a5e5acd371cd7ddfba9cbc782ed0a0cc13d # v3.0.0
         with:
           toolchain: ${{ steps.toolchain.outputs.value }}
           checks: check
