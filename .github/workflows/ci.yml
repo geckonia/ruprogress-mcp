@@ -29,7 +29,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: geckonia/shared-ci-actions/rust-checks@0860d3aa1de7183e2bda79be973095c05d026814 # shared-ci main
+      - uses: geckonia/shared-ci-actions/rust-checks@55efb4b971f8605a0f4c5ace31e8047db73d1eaa # main
         with:
           toolchain: stable
           components: rustfmt,clippy
@@ -37,7 +37,7 @@ jobs:
           checks: fmt,clippy
           fmt-args: --all --check
           clippy-args: --workspace --all-targets --all-features -- -D warnings
-      - uses: geckonia/shared-ci-actions/rust-deny@0860d3aa1de7183e2bda79be973095c05d026814 # shared-ci main
+      - uses: geckonia/shared-ci-actions/rust-deny@55efb4b971f8605a0f4c5ace31e8047db73d1eaa # main
         with:
           all-features: "true"
       # Repeat rust-checks calls pass cache: "false": the first
@@ -45,7 +45,7 @@ jobs:
       # job, so no repeat call restores or saves another copy.
       # The MSRV call below installs its toolchain the same way,
       # without a second cache generation.
-      - uses: geckonia/shared-ci-actions/rust-checks@0860d3aa1de7183e2bda79be973095c05d026814 # shared-ci main
+      - uses: geckonia/shared-ci-actions/rust-checks@55efb4b971f8605a0f4c5ace31e8047db73d1eaa # main
         with:
           cache: "false"
           checks: test
@@ -54,14 +54,14 @@ jobs:
         with:
           tool: cargo-hack
       - run: cargo hack check --workspace --each-feature --no-dev-deps
-      - uses: geckonia/shared-ci-actions/rust-checks@0860d3aa1de7183e2bda79be973095c05d026814 # shared-ci main
+      - uses: geckonia/shared-ci-actions/rust-checks@55efb4b971f8605a0f4c5ace31e8047db73d1eaa # main
         with:
           cache: "false"
           checks: package
           package-args: --workspace --locked
-      - uses: geckonia/shared-ci-actions/read-rust-version@0860d3aa1de7183e2bda79be973095c05d026814 # shared-ci main
+      - uses: geckonia/shared-ci-actions/read-rust-version@55efb4b971f8605a0f4c5ace31e8047db73d1eaa # main
         id: toolchain
-      - uses: geckonia/shared-ci-actions/rust-checks@0860d3aa1de7183e2bda79be973095c05d026814 # shared-ci main
+      - uses: geckonia/shared-ci-actions/rust-checks@55efb4b971f8605a0f4c5ace31e8047db73d1eaa # main
         with:
           toolchain: ${{ steps.toolchain.outputs.value }}
           cache: "false"
