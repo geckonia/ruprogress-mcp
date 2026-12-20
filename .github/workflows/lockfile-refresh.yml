@@ -12,9 +12,12 @@ on:
 permissions:
   contents: read
 
+# Queue instead of cancelling: a dispatch or the next schedule
+# waits for an in-flight refresh to complete, and the shared
+# group still serializes updates to the refresh branch.
 concurrency:
   group: ${{ github.workflow }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   refresh:
