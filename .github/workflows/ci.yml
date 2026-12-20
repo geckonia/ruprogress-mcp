@@ -15,83 +15,118 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  fmt:
+  # One runner for every Rust check: fmt, clippy, deny, test,
+  # features, package, and the MSRV check run sequentially with one
+  # checkout, one stable toolchain install, and one cache restore.
+  # Fail-fast: the first failing leg stops the job and the job is
+  # red; later legs do not run. Legs are ordered cheap first, and
+  # the MSRV leg runs last because it installs a second toolchain
+  # and exports RUSTUP_TOOLCHAIN for the rest of the job.
+  rust:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: geckonia/shared-ci-actions/rust-checks@e2db4ab61373c63756fc66fa072197470f514301 # v2.0.0
         with:
           toolchain: stable
-          components: rustfmt
+          components: rustfmt,clippy
           cache: "true"
-          checks: fmt
+          checks: fmt,clippy
           fmt-args: --all --check
-
-  clippy:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: geckonia/shared-ci-actions/rust-checks@e2db4ab61373c63756fc66fa072197470f514301 # v2.0.0
-        with:
-          toolchain: stable
-          components: clippy
-          cache: "true"
-          checks: clippy
           clippy-args: --workspace --all-targets --all-features -- -D warnings
-
-  test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: geckonia/shared-ci-actions/rust-deny@e2db4ab61373c63756fc66fa072197470f514301 # v2.0.0
+        with:
+          all-features: "true"
+      # Repeat rust-checks calls pass no toolchain and no cache:
+      # the first call installed and asserted the toolchain and
+      # restored the cache, and both stay in place for the job.
       - uses: geckonia/shared-ci-actions/rust-checks@e2db4ab61373c63756fc66fa072197470f514301 # v2.0.0
         with:
-          toolchain: stable
-          cache: "true"
           checks: test
           test-args: --workspace --all-features
-
-  msrv:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2
+        with:
+          tool: cargo-hack
+      - run: cargo hack check --workspace --each-feature --no-dev-deps
+      - uses: geckonia/shared-ci-actions/rust-checks@e2db4ab61373c63756fc66fa072197470f514301 # v2.0.0
+        with:
+          checks: package
+          package-args: --workspace --locked
       - uses: geckonia/shared-ci-actions/read-rust-version@e2db4ab61373c63756fc66fa072197470f514301 # v2.0.0
         id: toolchain
       - uses: geckonia/shared-ci-actions/rust-checks@e2db4ab61373c63756fc66fa072197470f514301 # v2.0.0
         with:
           toolchain: ${{ steps.toolchain.outputs.value }}
-          cache: "true"
           checks: check
           check-args: --workspace --all-features --locked
 
+  # Gate jobs keep the required status-check names the ruleset
+  # lists (fmt, clippy, test, msrv, features, deny, package)
+  # while the work runs once in the rust job above. A gate is
+  # green only when the rust job succeeded; a failed, cancelled,
+  # or skipped rust job fails every gate. The gates check out
+  # nothing and install nothing.
+  fmt:
+    needs: rust
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULT: ${{ needs.rust.result }}
+        run: test "$RESULT" = success
+  clippy:
+    needs: rust
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULT: ${{ needs.rust.result }}
+        run: test "$RESULT" = success
+  test:
+    needs: rust
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULT: ${{ needs.rust.result }}
+        run: test "$RESULT" = success
+  msrv:
+    needs: rust
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULT: ${{ needs.rust.result }}
+        run: test "$RESULT" = success
   features:
+    needs: rust
+    if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: stable
-      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2
-        with:
-          tool: cargo-hack
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo hack check --workspace --each-feature --no-dev-deps
-
+      - env:
+          RESULT: ${{ needs.rust.result }}
+        run: test "$RESULT" = success
   deny:
+    needs: rust
+    if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: geckonia/shared-ci-actions/rust-deny@e2db4ab61373c63756fc66fa072197470f514301 # v2.0.0
-        with:
-          all-features: "true"
-
+      - env:
+          RESULT: ${{ needs.rust.result }}
+        run: test "$RESULT" = success
   package:
+    needs: rust
+    if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: geckonia/shared-ci-actions/rust-checks@e2db4ab61373c63756fc66fa072197470f514301 # v2.0.0
-        with:
-          toolchain: stable
-          cache: "true"
-          checks: package
-          package-args: --workspace --locked
+      - env:
+          RESULT: ${{ needs.rust.result }}
+        run: test "$RESULT" = success
