@@ -21,4 +21,4 @@ jobs:
         with:
           persist-credentials: false
       # Default shellcheck globs are a clean no-op when no scripts match.
-      - uses: geckonia/shared-ci-actions/actionlint@e2db4ab61373c63756fc66fa072197470f514301 # v2.0.0
+      - uses: geckonia/shared-ci-actions/actionlint@09736a5e5acd371cd7ddfba9cbc782ed0a0cc13d # v3.0.0
