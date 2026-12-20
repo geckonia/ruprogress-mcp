@@ -5,8 +5,8 @@ contributor document; there is no separate `CONTRIBUTING.md`.
 
 ## Workspace Commands
 
-The local gate mirrors CI (`.github/workflows/ci.yml`, jobs fmt, clippy, test,
-msrv, features, deny, package):
+The local gate mirrors CI (`.github/workflows/ci.yml`, one rust job running
+fmt, clippy, deny, test, features, package, and the MSRV check):
 
 ```sh
 cargo fmt --all --check
