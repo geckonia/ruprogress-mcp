@@ -11,15 +11,32 @@
 # mutants plus the unmutated baseline finish inside the
 # budget, so the weekly run completes and its verdict is
 # the signal. A scope holding more than 8 x 12 mutants
-# fails before running, with the cap named: name a files
-# scope sized to the budget (the files input below), or
-# raise shards, caps and timeout together, rename the
-# weekly budget here, and drop the frequency to match --
-# a whole-workspace run over thousands of mutants is a
-# monthly spend at most, never a weekly default. There is
+# runs a rotating window of it: rotate-slice splits the
+# scope into virtual shards of at most 12 and each run
+# takes the next eight, keyed on the workflow run number,
+# so a scope file over the budget is covered over
+# successive weeks instead of failing the cap every week.
+# The cap still refuses a listed share over 12. A
+# whole-workspace scope rotates the same way, 96 mutants a
+# week; an exhaustive run over thousands of mutants is a
+# monthly spend at most, never a weekly default, and
+# raising shards, caps and timeout together renames the
+# weekly budget here and drops the frequency to match.
+# There is
 # no uncapped setting; an empty cap fails validation. A
 # manual workflow_dispatch run spends outside the weekly
-# figure at the same caps.
+# figure at the same caps and advances the rotation window
+# like a scheduled run; its result is operator-harvested
+# from the run artifacts, because the report job below
+# tracks scheduled runs only. Re-running failed jobs of a
+# run repeats that run's window. Every run of this workflow
+# rotates, so run numbers stay consecutive across rotating
+# runs and successive windows tile the scope; a trigger that
+# does not rotate belongs in a separate workflow, because it
+# consumes run numbers and repeats windows (with 16 virtual
+# shards and 8 workers, interleaved non-rotating runs can
+# leave half the pool unrun). A cancelled run consumes its
+# window until the rotation comes back round.
 #
 # Concurrency is capped separately from spend: the
 # organisation has 20 hosted runners in total, and an
@@ -46,18 +63,22 @@
 # Sunday stays free for a manual re-run. A new repository
 # takes a free night or shares one only with the combined
 # max-parallel still at most 2. The scope is a rotating
-# slice sized to the 96-mutant weekly budget, not the
-# whole workspace: rotate the files list as slices go
-# green, and use the diff-scoped pull-request variant
-# below for the change in hand. An exhaustive
+# slice of the named files at the 96-mutant weekly budget,
+# not the whole workspace: name a pool of files well over
+# the budget so every window fills it (an undersized pool
+# spends the run on per-shard baselines; the summary names
+# the shortfall), rotate the pool as slices go green, and use
+# the diff-scoped pull-request variant below for the
+# change in hand. The pull-request variant never rotates:
+# its changed files run whole or the cap refuses them. An exhaustive
 # whole-workspace run over thousands of mutants does not
 # fit hosted runners at this concurrency at all; it is a
 # local or self-hosted spend, never a scheduled matrix
 # widened until it fits.
 #
-# setup-rust and mutants ship in the same v3.0.0 release
-# (setup-rust is #13); copy this template from that
-# release, not from an earlier one. setup-rust owns the cargo
+# setup-rust and mutants ship in the same v3.1.0 release;
+# copy this template from that release, not from an
+# earlier one. setup-rust owns the cargo
 # cache here, so mutants sets cache false: one cache per job.
 # Cache saves happen on main only (setup-rust by its
 # cache-save-if-main default); other branch refs restore
@@ -75,27 +96,38 @@
 # and maintains one tracking issue titled "mutants: scheduled
 # run failing" (label mutants): a failing run opens or
 # updates it with the run link, job result, summed counts
-# and per-shard results (a cap refusal names budget-exceeded),
-# and a successful run comments the recovery and closes it.
-# Missing or malformed counts report as failing. Pull request
-# and manual runs update no issue. The report job checks out
+# and per-shard results (a cap refusal names budget-exceeded).
+# The issue body carries the latest report and the unresolved
+# virtual shards; a shard stays unresolved until it runs
+# clean, so a clean window never closes the issue for a
+# survivor in another window. A whole-scope clean run, or
+# clean windows tiling every virtual shard of one slicing,
+# clears every entry and closes it, as does a manual close.
+# Missing or malformed counts report as failing and stay
+# unresolved as unknown until then. Pull request and
+# manual runs update no issue. The report job checks out
 # shared-ci-actions at the release pin for mutants/report.sh.
 # The shard count is coupled in three places that must agree:
 # the matrix list, the mutants shards input, and the report
 # job's MUTANTS_REPORT_EXPECTED_SHARDS, so resize all three
-# together. One mutants workflow per repository keeps
-# the single tracking issue.
+# together. One scheduled mutants workflow per repository
+# keeps the single tracking issue.
 #
-# Pull request variant: add a pull_request trigger, check out
-# with fetch-depth: 0 so the base commit is present, and pass
+# Pull request variant: a separate workflow file, never a
+# trigger on this one -- its runs would consume this
+# workflow's run numbers without rotating and repeat windows.
+# The separate workflow checks out with fetch-depth: 0 so the
+# base commit is present, passes
 # diff-base: ${{ github.event.pull_request.base.sha }} to
-# mutants. The run then scopes to Rust files changed against
-# the base instead of the whole workspace; no changed Rust
-# file is a no-scope success. The diff-scoped run carries
-# the actionable signal, so size it for a diff: fewer shards
-# than the scheduled run, the same per-shard caps, raised
-# explicitly only when a changed file holds more mutants
-# than the caps admit.
+# mutants, and leaves rotate-slice off with no rotation
+# index: rotation refuses a diff scope, and a rotation index
+# with rotation off refuses too. The run then scopes to Rust
+# files changed against the base instead of the whole
+# workspace; no changed Rust file is a no-scope success. The
+# diff-scoped run carries the actionable signal, so size it
+# for a diff: fewer shards than the scheduled run, the same
+# per-shard caps, raised explicitly only when a changed file
+# holds more mutants than the caps admit.
 name: mutants
 on:
   schedule:
@@ -127,24 +159,32 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: geckonia/shared-ci-actions/setup-rust@55efb4b971f8605a0f4c5ace31e8047db73d1eaa # v3.0.0
+      - uses: geckonia/shared-ci-actions/setup-rust@263a3d581834c92ecdb61b7ab3e81bcb6a53c310 # v3.1.0
         with:
           toolchain: stable
       - id: mutants
-        uses: geckonia/shared-ci-actions/mutants@55efb4b971f8605a0f4c5ace31e8047db73d1eaa # v3.0.0
+        uses: geckonia/shared-ci-actions/mutants@263a3d581834c92ecdb61b7ab3e81bcb6a53c310 # v3.1.0
         with:
           shard: ${{ matrix.shard }}
           shards: "8"
           max-shards: "8"
           max-mutants: "12"
           budget-minutes: "45"
+          rotate-slice: "true"
+          rotation: ${{ github.run_number }}
           cache: "false"
-          # Rotating slice sized to the 8 x 12 budget;
-          # rotate as slices go green.
+          # Scope pool, one file per line, sized well over
+          # the 8 x 12 budget so each run's rotating window
+          # fills it. Empty mutates the whole workspace the
+          # same way.
           files: |
             crates/ruprogress-mcp/src/policy/scopes.rs
             crates/ruprogress-mcp/src/policy/limits.rs
             crates/ruprogress-mcp/src/policy/redirect.rs
+            crates/ruprogress-mcp/src/policy/log_format.rs
+            crates/ruprogress-mcp/src/auth/scope.rs
+            crates/ruprogress-mcp/src/ratelimit.rs
+            crates/ruprogress-mcp/src/oauth/metadata.rs
             crates/ruprogress-mcp/src/oauth/proxy/pkce.rs
       - name: Write shard counts
         if: always()
@@ -155,10 +195,19 @@ jobs:
           TIMEOUT: ${{ steps.mutants.outputs.timeout }}
           UNVIABLE: ${{ steps.mutants.outputs.unviable }}
           RESULT: ${{ steps.mutants.outputs.result }}
+          # The applied rotation and window, empty when the
+          # whole scope ran: the counts then carry neither
+          # line and are never read as a slice.
+          ROTATION: ${{ steps.mutants.outputs.rotation }}
+          WINDOW: ${{ steps.mutants.outputs.window }}
         run: |
-          printf 'caught=%s\nmissed=%s\ntimeout=%s\nunviable=%s\nresult=%s\n' \
-            "$CAUGHT" "$MISSED" "$TIMEOUT" "$UNVIABLE" "$RESULT" \
-            >"mutants-counts-$SHARD.txt"
+          {
+            printf 'caught=%s\nmissed=%s\ntimeout=%s\nunviable=%s\nresult=%s\n' \
+              "$CAUGHT" "$MISSED" "$TIMEOUT" "$UNVIABLE" "$RESULT"
+            if [ -n "$ROTATION" ]; then
+              printf 'rotation=%s\nwindow=%s\n' "$ROTATION" "$WINDOW"
+            fi
+          } >"mutants-counts-$SHARD.txt"
       - name: Upload shard counts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -194,7 +243,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: geckonia/shared-ci-actions
-          ref: 55efb4b971f8605a0f4c5ace31e8047db73d1eaa # v3.0.0
+          ref: 263a3d581834c92ecdb61b7ab3e81bcb6a53c310 # v3.1.0
           path: .shared-ci-actions
           persist-credentials: false
       - name: Download shard counts
