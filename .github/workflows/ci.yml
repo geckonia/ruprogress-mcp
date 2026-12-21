@@ -50,7 +50,7 @@ jobs:
           cache: "false"
           checks: test
           test-args: --workspace --all-features
-      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
           tool: cargo-hack
       - run: cargo hack check --workspace --each-feature --no-dev-deps
