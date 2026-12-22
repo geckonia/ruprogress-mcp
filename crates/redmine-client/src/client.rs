@@ -676,7 +676,15 @@ impl Scoped<'_> {
         let url: Url = content_url.parse().map_err(|e| Error::Config {
             reason: format!("invalid attachment content_url: {e}"),
         })?;
-        if !url.username().is_empty() || url.password().is_some() {
+        // Raw authority check also catches empty userinfo
+        // (`https://@host`), which URL parsing normalises away.
+        let authority = content_url
+            .split_once("://")
+            .map_or(content_url, |(_, rest)| rest)
+            .split(['/', '?', '#'])
+            .next()
+            .unwrap_or_default();
+        if authority.contains('@') || !url.username().is_empty() || url.password().is_some() {
             return Err(Error::ForeignOrigin {
                 origin: url.origin().ascii_serialization(),
             });

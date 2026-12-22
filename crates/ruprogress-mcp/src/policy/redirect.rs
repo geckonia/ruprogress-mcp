@@ -70,27 +70,21 @@ impl RedirectPattern {
     /// Returns a message naming what about `raw` could not be parsed.
     pub(crate) fn parse(raw: &str) -> Result<Self, String> {
         let Some((scheme, rest)) = raw.split_once("://") else {
-            return Err(format!("{raw:?} has no \"scheme://\" prefix"));
+            return Err("pattern has no \"scheme://\" prefix".to_string());
         };
         let scheme: &'static str = match scheme {
             "http" => "http",
             "https" => "https",
-            other => return Err(format!("scheme {other:?} must be \"http\" or \"https\"")),
+            _ => return Err("scheme must be \"http\" or \"https\"".to_string()),
         };
         if rest.contains('@') {
-            return Err(format!(
-                "{raw:?} contains userinfo, which a pattern may not"
-            ));
+            return Err("pattern contains userinfo, which a pattern may not".to_string());
         }
         if rest.contains('?') {
-            return Err(format!(
-                "{raw:?} contains a query string, which a pattern may not"
-            ));
+            return Err("pattern contains a query string, which a pattern may not".to_string());
         }
         if rest.contains('#') {
-            return Err(format!(
-                "{raw:?} contains a fragment, which a pattern may not"
-            ));
+            return Err("pattern contains a fragment, which a pattern may not".to_string());
         }
 
         let (authority, path) = match rest.split_once('/') {
@@ -98,7 +92,7 @@ impl RedirectPattern {
             None => (rest, String::new()),
         };
         if authority.is_empty() {
-            return Err(format!("{raw:?} has no host"));
+            return Err("pattern has no host".to_string());
         }
         let (host_part, port_part) = match authority.split_once(':') {
             Some((host, port)) => (host, Some(port)),
@@ -107,15 +101,16 @@ impl RedirectPattern {
 
         let host = if let Some(label) = host_part.strip_prefix("*.") {
             if label.is_empty() || label.contains('*') {
-                return Err(format!(
-                    "{raw:?} has a wildcard host that is not a single leading \"*.\" label"
-                ));
+                return Err(
+                    "pattern has a wildcard host that is not a single leading \"*.\" label"
+                        .to_string(),
+                );
             }
             Host::Suffix(label.to_ascii_lowercase())
         } else if host_part.contains('*') {
-            return Err(format!(
-                "{raw:?} has a wildcard host that is not a single leading \"*.\" label"
-            ));
+            return Err(
+                "pattern has a wildcard host that is not a single leading \"*.\" label".to_string(),
+            );
         } else {
             Host::Exact(host_part.to_ascii_lowercase())
         };
@@ -125,7 +120,7 @@ impl RedirectPattern {
             Some(digits) => Port::Exact(
                 digits
                     .parse()
-                    .map_err(|_| format!("{raw:?} has an invalid port {digits:?}"))?,
+                    .map_err(|_| "pattern has an invalid port".to_string())?,
             ),
             None => Port::Exact(default_port(scheme)),
         };
@@ -235,7 +230,15 @@ fn validate_floor(candidate: &str) -> Option<Url> {
     if url.scheme() != "http" && url.scheme() != "https" {
         return None;
     }
-    if !url.username().is_empty() || url.password().is_some() {
+    // Raw authority check also catches empty userinfo
+    // (`https://@host`), which URL parsing normalises away.
+    let authority = candidate
+        .split_once("://")
+        .map_or(candidate, |(_, rest)| rest)
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    if authority.contains('@') || !url.username().is_empty() || url.password().is_some() {
         return None;
     }
     if url.fragment().is_some() {
@@ -391,6 +394,9 @@ mod tests {
     #[test]
     fn any_rejects_userinfo() {
         assert!(!RedirectPolicy::Any.permits("https://user:pw@app.example.com/cb"));
+        assert!(!RedirectPolicy::Any.permits("https://user@app.example.com/cb"));
+        assert!(!RedirectPolicy::Any.permits("https://:pw@app.example.com/cb"));
+        assert!(!RedirectPolicy::Any.permits("https://@app.example.com/cb"));
     }
 
     #[test]
@@ -476,7 +482,19 @@ mod tests {
 
     #[test]
     fn userinfo_in_a_pattern_is_rejected() {
-        assert!(RedirectPattern::parse("https://user:pw@example.com/*").is_err());
+        // No error may echo the embedded credentials back.
+        for raw in [
+            "https://user:pw@example.com/*",
+            "https://user@example.com/*",
+            "https://:pw@example.com/*",
+            "user:pw@example.com/*",
+        ] {
+            let err = RedirectPattern::parse(raw).unwrap_err();
+            assert!(
+                !err.contains("pw"),
+                "error must not echo credentials: {err}"
+            );
+        }
     }
 
     #[test]

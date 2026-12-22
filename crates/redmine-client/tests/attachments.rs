@@ -435,16 +435,20 @@ async fn download_attachment_rejects_userinfo_confusion() {
 async fn download_attachment_rejects_embedded_credentials_on_an_otherwise_same_origin_url() {
     let (server, client) = support::mock_redmine().await;
     let authority = server.uri().replacen("http://", "", 1);
-    let content_url = format!("http://user:pass@{authority}/attachments/download/6243/test.txt");
-
-    let cred = cred();
-    match client
-        .as_user(&cred)
-        .download_attachment(&content_url)
-        .await
-    {
-        Ok(_) => panic!("embedded credentials must be rejected even on the configured origin"),
-        Err(err) => assert!(matches!(err, Error::ForeignOrigin { .. })),
+    for userinfo in ["user:pass", "user", ":pass", ""] {
+        let content_url =
+            format!("http://{userinfo}@{authority}/attachments/download/6243/test.txt");
+        let cred = cred();
+        match client
+            .as_user(&cred)
+            .download_attachment(&content_url)
+            .await
+        {
+            Ok(_) => {
+                panic!("embedded credentials must be rejected even on the configured origin")
+            }
+            Err(err) => assert!(matches!(err, Error::ForeignOrigin { .. })),
+        }
     }
     assert!(
         server
