@@ -42,4 +42,11 @@ mod tests {
         assert_eq!(LogFormat::parse(""), None);
         assert_eq!(LogFormat::default(), LogFormat::Text);
     }
+
+    #[test]
+    fn log_format_labels_are_its_parse_values() {
+        for format in [LogFormat::Text, LogFormat::Json] {
+            assert_eq!(LogFormat::parse(format.label()), Some(format));
+        }
+    }
 }
