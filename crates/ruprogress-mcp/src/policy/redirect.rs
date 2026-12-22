@@ -12,6 +12,8 @@ use std::net::IpAddr;
 
 use url::Url;
 
+use super::host::{canonical_ip, canonical_ip_form, is_valid_hostname, is_valid_port};
+
 /// A single label's host match: `Exact` for a literal hostname, `Suffix`
 /// for a pattern's single leading `*.` label. `Suffix` matches any number of
 /// labels above the suffix (`sub.sub.app.example.com` matches `*.example.com`)
@@ -94,10 +96,24 @@ impl RedirectPattern {
         if authority.is_empty() {
             return Err("pattern has no host".to_string());
         }
-        let (host_part, port_part) = match authority.split_once(':') {
-            Some((host, port)) => (host, Some(port)),
-            None => (authority, None),
-        };
+        // Bracket-aware: an IP-literal host contains colons of its own.
+        let (host_part, port_part): (String, Option<&str>) =
+            if let Some(rest) = authority.strip_prefix('[') {
+                match rest.split_once(']') {
+                    Some((inner, "")) => (format!("[{inner}]"), None),
+                    Some((inner, suffix)) => match suffix.strip_prefix(':') {
+                        Some(port) => (format!("[{inner}]"), Some(port)),
+                        None => return Err("pattern host is not a valid hostname".to_string()),
+                    },
+                    None => return Err("pattern host is not a valid hostname".to_string()),
+                }
+            } else {
+                match authority.split_once(':') {
+                    Some((host, port)) => (host.to_string(), Some(port)),
+                    None => (authority.to_string(), None),
+                }
+            };
+        let host_part = host_part.as_str();
 
         let host = if let Some(label) = host_part.strip_prefix("*.") {
             if label.is_empty() || label.contains('*') {
@@ -106,22 +122,38 @@ impl RedirectPattern {
                         .to_string(),
                 );
             }
+            if !is_valid_hostname(label) || canonical_ip(label).is_some() {
+                // A wildcard suffix over an IP literal can never
+                // match a candidate host.
+                return Err("pattern host is not a valid hostname".to_string());
+            }
             Host::Suffix(label.to_ascii_lowercase())
         } else if host_part.contains('*') {
             return Err(
                 "pattern has a wildcard host that is not a single leading \"*.\" label".to_string(),
             );
         } else {
-            Host::Exact(host_part.to_ascii_lowercase())
+            if !is_valid_hostname(host_part) {
+                return Err("pattern host is not a valid hostname".to_string());
+            }
+            // `Url::host_str` brackets IPv6 but not IPv4, and
+            // carries the canonical spelling, so an IP-literal
+            // pattern stores that form or it could never match.
+            let exact = match canonical_ip(host_part) {
+                Some(ip) => canonical_ip_form(ip, true),
+                None => host_part.to_ascii_lowercase(),
+            };
+            Host::Exact(exact)
         };
 
         let port = match port_part {
             Some("*") => Port::Any,
-            Some(digits) => Port::Exact(
+            Some(digits) if is_valid_port(digits) => Port::Exact(
                 digits
                     .parse()
                     .map_err(|_| "pattern has an invalid port".to_string())?,
             ),
+            Some(_) => return Err("pattern has an invalid port".to_string()),
             None => Port::Exact(default_port(scheme)),
         };
 
@@ -464,6 +496,58 @@ mod tests {
     }
 
     // --- pattern parse rejections (boot-time) --------------------------------
+
+    #[test]
+    fn pattern_host_and_port_grammar_is_enforced() {
+        for raw in [
+            "https://app.example.com:0/cb",
+            "https://app.example.com:+443/cb",
+            "https://app.example.com:/cb",
+            "https://*.example..com/cb",
+            "https://-app.example.com/cb",
+            "https://app.example.com;token=x/cb",
+        ] {
+            assert!(
+                RedirectPattern::parse(raw).is_err(),
+                "{raw} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn ip_literal_patterns_match_candidates() {
+        let v6 = RedirectPattern::parse("http://[::1]:*/cb").expect("IPv6 pattern");
+        assert!(v6.matches(&Url::parse("http://[::1]:8080/cb").expect("candidate")));
+        let v4 = RedirectPattern::parse("http://[127.0.0.1]:*/cb").expect("IPv4 pattern");
+        assert!(v4.matches(&Url::parse("http://127.0.0.1:8080/cb").expect("candidate")));
+        // Non-canonical spellings canonicalise to the candidate form.
+        let v6nc = RedirectPattern::parse("http://[0:0:0:0:0:0:0:1]:*/cb").expect("IPv6 pattern");
+        assert!(v6nc.matches(&Url::parse("http://[::1]:8080/cb").expect("candidate")));
+        // Non-canonical IPv4 spellings reject, never store unmatchable.
+        assert!(RedirectPattern::parse("http://127.000.0.1:*/cb").is_err());
+        assert!(RedirectPattern::parse("http://0x7f000001:*/cb").is_err());
+        assert!(RedirectPattern::parse("http://0x7f.0.0.1:*/cb").is_err());
+        for raw in [
+            "http://127.0.0.1.:*/cb",
+            "http://0x:*/cb",
+            "http://example.123:*/cb",
+            "https://*.127.0.0.1./cb",
+        ] {
+            assert!(
+                RedirectPattern::parse(raw).is_err(),
+                "{raw} must be rejected"
+            );
+        }
+        // A wildcard suffix over an IP literal can never match.
+        // IPv4-mapped IPv6 stores in WHATWG form, as candidates carry it.
+        let mapped =
+            RedirectPattern::parse("http://[::ffff:127.0.0.1]:*/cb").expect("mapped pattern");
+        assert!(
+            mapped.matches(&Url::parse("http://[::ffff:127.0.0.1]:8080/cb").expect("candidate"))
+        );
+        assert!(RedirectPattern::parse("https://*.127.0.0.1/cb").is_err());
+        assert!(RedirectPattern::parse("https://*.[::1]/cb").is_err());
+    }
 
     #[test]
     fn wildcard_scheme_is_rejected() {
