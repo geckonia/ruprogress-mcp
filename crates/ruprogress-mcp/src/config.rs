@@ -492,14 +492,12 @@ fn parse_redmine(vars: &EnvMap) -> Result<RedmineConfig, ConfigError> {
             because: format!("scheme {:?} is not http/https", url.scheme()),
         });
     }
-    if !url.username().is_empty() || url.password().is_some() {
-        return Err(ConfigError::Invalid {
-            var: "REDMINE_URL",
-            expected: "a URL without embedded credentials",
-            because: "the URL contains userinfo; put credentials in REDMINE_API_KEY instead"
-                .to_string(),
-        });
-    }
+    reject_userinfo(
+        &url,
+        &raw,
+        "REDMINE_URL",
+        "the URL contains userinfo; put credentials in REDMINE_API_KEY instead",
+    )?;
     let ssl_verify = optional_bool(vars, "REDMINE_SSL_VERIFY", true)?;
     if !ssl_verify {
         tracing::warn!("REDMINE_SSL_VERIFY=false: TLS certificate verification is disabled");
@@ -719,18 +717,29 @@ fn parse_allowed_origins(vars: &EnvMap) -> Result<Vec<String>, ConfigError> {
                     .to_string(),
             ));
         }
+        // Userinfo can never appear in a browser Origin, and the entry
+        // is logged verbatim at boot: reject `@` anywhere in the entry
+        // (an authority-segment check is bypassed by empty-authority
+        // forms like `https:///user:pass@host`), without echoing it.
+        if origin.contains('@') {
+            return Err(invalid(
+                "an origin must not contain userinfo (embedded credentials)".to_string(),
+            ));
+        }
         if !origin.contains("://") {
-            return Err(invalid(format!(
-                "{origin:?} has no scheme; write e.g. \"https://{origin}\""
-            )));
+            // No echo of the entry: a malformed form may still carry
+            // embedded credentials.
+            return Err(invalid(
+                "an origin has no scheme; write e.g. \"https://app.example.com\"".to_string(),
+            ));
         }
         // rmcp silently drops entries it cannot parse, and the CORS layer
         // needs each one as a `HeaderValue`. Reject here so the two views of
         // the allowlist cannot diverge at runtime.
         if http::HeaderValue::from_str(origin).is_err() {
-            return Err(invalid(format!(
-                "{origin:?} cannot be sent as an HTTP header value"
-            )));
+            return Err(invalid(
+                "an origin cannot be sent as an HTTP header value".to_string(),
+            ));
         }
     }
     Ok(origins)
@@ -814,11 +823,22 @@ fn parse_allowed_hosts(vars: &EnvMap, bind: SocketAddr) -> Result<Vec<String>, C
 /// anything. rmcp falls back to treating an unparseable entry as a literal
 /// hostname, so a malformed one silently matches nothing rather than erroring.
 fn validate_authority(var: &'static str, value: &str) -> Result<(), ConfigError> {
+    // `http::uri::Authority` accepts userinfo, but a Host allowlist entry
+    // is a bare hostname: embedded credentials would be stored and
+    // boot-logged verbatim. Reject without echoing the value.
+    if value.contains('@') {
+        return Err(ConfigError::Invalid {
+            var,
+            expected: "a hostname, optionally with a port (e.g. \"mcp.example.com:8000\")",
+            because: "the value contains userinfo (embedded credentials)".to_string(),
+        });
+    }
     if http::uri::Authority::try_from(value).is_err() {
         return Err(ConfigError::Invalid {
             var,
             expected: "a hostname, optionally with a port (e.g. \"mcp.example.com:8000\")",
-            because: format!("{value:?} is not a valid host authority"),
+            // No echo: a malformed authority may carry credentials.
+            because: "the value is not a valid host authority".to_string(),
         });
     }
     Ok(())
@@ -839,10 +859,12 @@ fn parse_public_scheme(
         }),
         Some("http") => Ok("http"),
         Some("https") => Ok("https"),
-        Some(other) => Err(ConfigError::Invalid {
+        // No echo: it is a public_base URL component and a
+        // credential-shaped value must not reach the boot error.
+        Some(_) => Err(ConfigError::Invalid {
             var: "PUBLIC_SCHEME",
             expected: "\"http\" or \"https\"",
-            because: format!("got {other:?}"),
+            because: "the value is neither \"http\" nor \"https\"".to_string(),
         }),
     }
 }
@@ -883,11 +905,14 @@ fn parse_public_base(vars: &EnvMap, bind: SocketAddr) -> Result<Url, ConfigError
     } else {
         public_base_from_loopback_bind(bind)?
     };
-    raw.parse().map_err(|_| ConfigError::Invalid {
+    let url: Url = raw.parse().map_err(|_| ConfigError::Invalid {
         var: "PUBLIC_HOST",
         expected: "a value that, combined with PUBLIC_SCHEME/PUBLIC_PORT, forms a valid URL",
-        because: format!("{raw:?} could not be parsed as a URL"),
-    })
+        // No echo of the raw value: it may carry embedded credentials.
+        because: "the combined value could not be parsed as a URL".to_string(),
+    })?;
+    reject_userinfo(&url, &raw, "PUBLIC_HOST", "the value contains userinfo")?;
+    Ok(url)
 }
 
 fn parse_http(vars: &EnvMap) -> Result<HttpConfig, ConfigError> {
@@ -987,13 +1012,7 @@ fn parse_oauth_base_url(vars: &EnvMap) -> Result<Url, ConfigError> {
             because: format!("scheme {:?} is not http/https", url.scheme()),
         });
     }
-    if !url.username().is_empty() || url.password().is_some() {
-        return Err(ConfigError::Invalid {
-            var: VAR,
-            expected: "a URL without embedded credentials",
-            because: "the URL contains userinfo".to_string(),
-        });
-    }
+    reject_userinfo(&url, &raw, VAR, "the URL contains userinfo")?;
     if url.query().is_some() {
         return Err(ConfigError::Invalid {
             var: VAR,
@@ -1494,6 +1513,33 @@ fn parse_upload_file_roots(vars: &EnvMap) -> Result<Vec<PathBuf>, ConfigError> {
         .collect()
 }
 
+/// Rejects embedded credentials in a config URL: each side alone is
+/// userinfo too (a username with no password, a password with an empty
+/// username).
+fn reject_userinfo(
+    url: &Url,
+    raw: &str,
+    var: &'static str,
+    because: &str,
+) -> Result<(), ConfigError> {
+    // The raw authority check also catches empty userinfo
+    // (`https://@host`), which URL parsing normalises away.
+    let authority = raw
+        .split_once("://")
+        .map_or(raw, |(_, rest)| rest)
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    if authority.contains('@') || !url.username().is_empty() || url.password().is_some() {
+        return Err(ConfigError::Invalid {
+            var,
+            expected: "a URL without embedded credentials",
+            because: because.to_string(),
+        });
+    }
+    Ok(())
+}
+
 fn parse_public_url_rewrite(vars: &EnvMap) -> Result<Option<Url>, ConfigError> {
     const VAR: &str = "REDMINE_PUBLIC_URL";
     let Some(raw) = optional(vars, VAR) else {
@@ -1511,6 +1557,7 @@ fn parse_public_url_rewrite(vars: &EnvMap) -> Result<Option<Url>, ConfigError> {
             because: format!("scheme {:?} is not http/https", url.scheme()),
         });
     }
+    reject_userinfo(&url, &raw, VAR, "the URL contains userinfo")?;
     Ok(Some(url))
 }
 
@@ -1832,18 +1879,25 @@ mod tests {
 
     #[test]
     fn redmine_url_with_userinfo_is_invalid() {
-        let vars = map(&[
-            ("REDMINE_URL", "https://user:pass@example.com"),
-            ("REDMINE_API_KEY", "k"),
-        ]);
-        let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
-        assert!(matches!(
-            err,
-            ConfigError::Invalid {
-                var: "REDMINE_URL",
-                ..
-            }
-        ));
+        for url in [
+            "https://user:pass@example.com",
+            "https://user@example.com",
+            "https://:pass@example.com",
+            "https://@example.com",
+        ] {
+            let vars = map(&[("REDMINE_URL", url), ("REDMINE_API_KEY", "k")]);
+            let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    ConfigError::Invalid {
+                        var: "REDMINE_URL",
+                        ..
+                    }
+                ),
+                "{url} must be rejected"
+            );
+        }
     }
 
     #[test]
@@ -1981,19 +2035,26 @@ mod tests {
 
     #[test]
     fn oauth_base_url_with_userinfo_is_invalid() {
-        let mut vars = valid_oauth();
-        vars.insert(
-            "REDMINE_MCP_BASE_URL".to_string(),
-            "http://user:pass@localhost:3040".to_string(),
-        );
-        let err = Config::from_map(&vars, TransportKind::Http).unwrap_err();
-        assert!(matches!(
-            err,
-            ConfigError::Invalid {
-                var: "REDMINE_MCP_BASE_URL",
-                ..
-            }
-        ));
+        for url in [
+            "http://user:pass@localhost:3040",
+            "http://user@localhost:3040",
+            "http://:pass@localhost:3040",
+            "http://@localhost:3040",
+        ] {
+            let mut vars = valid_oauth();
+            vars.insert("REDMINE_MCP_BASE_URL".to_string(), url.to_string());
+            let err = Config::from_map(&vars, TransportKind::Http).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    ConfigError::Invalid {
+                        var: "REDMINE_MCP_BASE_URL",
+                        ..
+                    }
+                ),
+                "{url} must be rejected"
+            );
+        }
     }
 
     #[test]
@@ -3266,6 +3327,124 @@ mod tests {
     }
 
     #[test]
+    fn public_host_with_userinfo_is_invalid() {
+        // Both paths: derived allowlist and explicit allowlist, where
+        // PUBLIC_HOST only reaches the constructed public_base URL.
+        for host in [
+            "user:pass@mcp.example.com",
+            "user@mcp.example.com",
+            ":pass@mcp.example.com",
+        ] {
+            for extra in [
+                vec![("SERVER_HOST", "0.0.0.0"), ("PUBLIC_HOST", host)],
+                vec![
+                    ("SERVER_HOST", "0.0.0.0"),
+                    ("REDMINE_MCP_ALLOWED_HOSTS", "mcp.example.com"),
+                    ("PUBLIC_HOST", host),
+                ],
+                vec![
+                    ("SERVER_HOST", "0.0.0.0"),
+                    ("REDMINE_MCP_ALLOWED_HOSTS", "*"),
+                    ("PUBLIC_HOST", host),
+                ],
+            ] {
+                let err = http(&extra).unwrap_err();
+                assert!(
+                    matches!(
+                        err,
+                        ConfigError::Invalid {
+                            var: "PUBLIC_HOST",
+                            ..
+                        }
+                    ),
+                    "{host} must be rejected"
+                );
+                assert!(
+                    !format!("{err:?}").contains("pass"),
+                    "the error must not echo embedded credentials"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn allowed_hosts_entry_with_userinfo_is_invalid() {
+        for host in [
+            "user:pass@mcp.example.com",
+            "user@mcp.example.com",
+            ":pass@mcp.example.com",
+        ] {
+            let err = http(&[
+                ("REDMINE_MCP_ALLOWED_HOSTS", host),
+                ("PUBLIC_HOST", "mcp.example.com"),
+            ])
+            .unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    ConfigError::Invalid {
+                        var: "REDMINE_MCP_ALLOWED_HOSTS",
+                        ..
+                    }
+                ),
+                "{host} must be rejected"
+            );
+            assert!(
+                !format!("{err:?}").contains("pass"),
+                "the error must not echo embedded credentials"
+            );
+        }
+    }
+
+    #[test]
+    fn allowed_origins_with_userinfo_is_invalid() {
+        for origin in [
+            "https://user:pass@app.example.com",
+            "https://user@app.example.com",
+            "https://:pass@app.example.com",
+            // Single-slash form: still credential-bearing, and the
+            // no-scheme error must not echo it.
+            "https:/user:pass@app.example.com",
+            // Empty-authority forms: an authority-segment check sees
+            // no `@`, yet the entry is stored and boot-logged verbatim.
+            "https:///user:pass@app.example.com",
+            "https:////user:pass@app.example.com",
+            "https://?user:pass@app.example.com",
+            "https://#user:pass@app.example.com",
+            "x://https://user:pass@app.example.com",
+        ] {
+            let err = http(&[("REDMINE_MCP_ALLOWED_ORIGINS", origin)]).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    ConfigError::Invalid {
+                        var: "REDMINE_MCP_ALLOWED_ORIGINS",
+                        ..
+                    }
+                ),
+                "{origin} must be rejected"
+            );
+            assert!(
+                !format!("{err:?}").contains("pass"),
+                "the error must not echo embedded credentials"
+            );
+        }
+    }
+
+    #[test]
+    fn public_scheme_error_does_not_echo_the_value() {
+        let err = http(&[("PUBLIC_SCHEME", "user:pass@host")]).unwrap_err();
+        assert!(matches!(
+            err,
+            ConfigError::Invalid {
+                var: "PUBLIC_SCHEME",
+                ..
+            }
+        ));
+        assert!(!format!("{err:?}").contains("pass"));
+    }
+
+    #[test]
     fn the_null_origin_is_invalid() {
         let err = http(&[("REDMINE_MCP_ALLOWED_ORIGINS", "null")]).unwrap_err();
         assert!(matches!(
@@ -3651,6 +3830,32 @@ mod tests {
             config.attachments.public_url_rewrite.map(|u| u.to_string()),
             Some("https://public.example.com/".to_string())
         );
+    }
+
+    #[test]
+    fn public_url_rewrite_with_userinfo_is_invalid() {
+        // This URL is emitted to clients in rewritten content_urls, so
+        // embedded credentials would leak.
+        for url in [
+            "https://user:pass@public.example.com",
+            "https://user@public.example.com",
+            "https://:pass@public.example.com",
+            "https://@public.example.com",
+        ] {
+            let mut vars = valid_legacy();
+            vars.insert("REDMINE_PUBLIC_URL".to_string(), url.to_string());
+            let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    ConfigError::Invalid {
+                        var: "REDMINE_PUBLIC_URL",
+                        ..
+                    }
+                ),
+                "{url} must be rejected"
+            );
+        }
     }
 
     #[test]
