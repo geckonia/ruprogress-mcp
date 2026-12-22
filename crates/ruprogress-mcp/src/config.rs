@@ -15,6 +15,9 @@ use secrecy::SecretString;
 use serde_json::json;
 use url::Url;
 
+use crate::policy::host::{
+    canonical_ip, canonical_ip_form, is_valid_hostname, is_valid_port, raw_port,
+};
 use crate::policy::limits::MAX_HTTP_REQUEST_BODY_BYTES;
 use crate::policy::log_format::LogFormat;
 
@@ -498,6 +501,8 @@ fn parse_redmine(vars: &EnvMap) -> Result<RedmineConfig, ConfigError> {
         "REDMINE_URL",
         "the URL contains userinfo; put credentials in REDMINE_API_KEY instead",
     )?;
+    reject_query_fragment(&url, "REDMINE_URL")?;
+    reject_bad_url_host(&url, &raw, "REDMINE_URL")?;
     let ssl_verify = optional_bool(vars, "REDMINE_SSL_VERIFY", true)?;
     if !ssl_verify {
         tracing::warn!("REDMINE_SSL_VERIFY=false: TLS certificate verification is disabled");
@@ -538,6 +543,15 @@ fn parse_port(vars: &EnvMap, var: &'static str) -> Result<Option<u16>, ConfigErr
     let Some(raw) = optional(vars, var) else {
         return Ok(None);
     };
+    // Digits only, like every authority surface: `+443` must not
+    // boot here while being rejected there.
+    if !is_valid_port(&raw) && raw != "0" {
+        return Err(ConfigError::Invalid {
+            var,
+            expected: "a TCP port between 1 and 65535",
+            because: "the value could not be parsed as a port number".to_string(),
+        });
+    }
     let port: u16 = raw.parse().map_err(|_| ConfigError::Invalid {
         var,
         expected: "a TCP port between 1 and 65535",
@@ -585,6 +599,61 @@ fn parse_mcp_path(vars: &EnvMap) -> Result<String, ConfigError> {
     }
     if path.chars().any(char::is_whitespace) {
         return Err(invalid("the path contains whitespace"));
+    }
+    // Character grammar: the value is boot-logged, summarized, and
+    // concatenated into discovery URLs and a quoted WWW-Authenticate
+    // parameter, while axum mounts the literal string. Only unreserved
+    // and sub-delim path characters plus valid percent-encoding may
+    // survive; dot segments (raw or percent-encoded) and interior
+    // empty segments would make the advertised resource differ from
+    // the served route under client normalization. A single trailing
+    // slash is kept valid: it boots today and hides nothing.
+    let segments = path[1..].strip_suffix('/').unwrap_or(&path[1..]);
+    for segment in segments.split('/') {
+        if segment.is_empty() {
+            return Err(invalid("the path contains an empty segment"));
+        }
+        let mut chars = segment.chars();
+        let mut decoded = String::new();
+        while let Some(c) = chars.next() {
+            match c {
+                '%' => {
+                    let hex: String = chars.by_ref().take(2).collect();
+                    if hex.len() != 2 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return Err(invalid("the path contains invalid percent-encoding"));
+                    }
+                    let byte = u8::from_str_radix(&hex, 16)
+                        .map_err(|_| invalid("the path contains invalid percent-encoding"))?;
+                    decoded.push(byte as char);
+                }
+                c if c.is_ascii_alphanumeric()
+                    || matches!(
+                        c,
+                        '-' | '.'
+                            | '_'
+                            | '~'
+                            | '!'
+                            | '$'
+                            | '&'
+                            | '\''
+                            | '('
+                            | ')'
+                            | '+'
+                            | ','
+                            | ';'
+                            | '='
+                            | ':'
+                            | '@'
+                    ) =>
+                {
+                    decoded.push(c);
+                }
+                _ => return Err(invalid("the path contains a non-path character")),
+            }
+        }
+        if decoded == "." || decoded == ".." {
+            return Err(invalid("the path contains a dot segment"));
+        }
     }
     Ok(path)
 }
@@ -691,7 +760,7 @@ fn parse_csv(vars: &EnvMap, var: &'static str) -> Result<Option<Vec<String>>, Co
 
 fn parse_allowed_origins(vars: &EnvMap) -> Result<Vec<String>, ConfigError> {
     const VAR: &str = "REDMINE_MCP_ALLOWED_ORIGINS";
-    let Some(origins) = parse_csv(vars, VAR)? else {
+    let Some(mut origins) = parse_csv(vars, VAR)? else {
         return Ok(Vec::new());
     };
     let invalid = |because: String| ConfigError::Invalid {
@@ -699,7 +768,7 @@ fn parse_allowed_origins(vars: &EnvMap) -> Result<Vec<String>, ConfigError> {
         expected: "a comma-separated list of absolute origins",
         because,
     };
-    for origin in &origins {
+    for origin in &mut origins {
         if origin == "*" {
             return Err(invalid(
                 "\"*\" would allow any site in a browser to drive this server; list the exact \
@@ -721,6 +790,12 @@ fn parse_allowed_origins(vars: &EnvMap) -> Result<Vec<String>, ConfigError> {
         // is logged verbatim at boot: reject `@` anywhere in the entry
         // (an authority-segment check is bypassed by empty-authority
         // forms like `https:///user:pass@host`), without echoing it.
+        let authority = origin
+            .split_once("://")
+            .map_or(origin.as_str(), |(_, rest)| rest)
+            .split(['/', '?', '#'])
+            .next()
+            .unwrap_or_default();
         if origin.contains('@') {
             return Err(invalid(
                 "an origin must not contain userinfo (embedded credentials)".to_string(),
@@ -733,9 +808,44 @@ fn parse_allowed_origins(vars: &EnvMap) -> Result<Vec<String>, ConfigError> {
                 "an origin has no scheme; write e.g. \"https://app.example.com\"".to_string(),
             ));
         }
-        // rmcp silently drops entries it cannot parse, and the CORS layer
-        // needs each one as a `HeaderValue`. Reject here so the two views of
-        // the allowlist cannot diverge at runtime.
+        // Raw shape first: URL parsing normalizes dot segments and
+        // treats backslash as a separator, which would launder a
+        // credential-bearing path into a bare origin while the raw
+        // entry is stored and boot-logged verbatim.
+        let rest = origin.split_once("://").map_or("", |(_, rest)| rest);
+        let remainder = rest.find(['/', '?', '#', '\\']).map_or("", |i| &rest[i..]);
+        if origin.contains(['\\', '\t', '\r', '\n']) || !matches!(remainder, "" | "/") {
+            return Err(invalid(
+                "an origin must not contain a path, query string, or fragment".to_string(),
+            ));
+        }
+        let url: Url = origin
+            .parse()
+            .map_err(|_| invalid("an origin could not be parsed as a URL".to_string()))?;
+        if url.scheme() != "http" && url.scheme() != "https" {
+            return Err(invalid(
+                "an origin scheme must be \"http\" or \"https\"".to_string(),
+            ));
+        }
+        let Some(host) = url.host_str() else {
+            return Err(invalid("an origin has no host".to_string()));
+        };
+        if !is_valid_hostname(host) {
+            return Err(invalid(
+                "an origin host is not a valid hostname".to_string(),
+            ));
+        }
+        // A present-but-empty or zero port reads as unspecified
+        // (match-any-port) downstream; the raw authority carries it.
+        if raw_port(authority).is_some_and(|port| !is_valid_port(port)) {
+            return Err(invalid("an origin port is invalid".to_string()));
+        }
+        // Store the canonical serialization (lowercase/IDNA host,
+        // default port dropped): a verbatim non-canonical entry can
+        // never match a browser Origin. rmcp silently drops entries it
+        // cannot parse and the CORS layer needs each one as a
+        // `HeaderValue`, so reject here if that view would diverge.
+        *origin = url.origin().ascii_serialization();
         if http::HeaderValue::from_str(origin).is_err() {
             return Err(invalid(
                 "an origin cannot be sent as an HTTP header value".to_string(),
@@ -779,7 +889,7 @@ fn parse_allowed_hosts(vars: &EnvMap, bind: SocketAddr) -> Result<Vec<String>, C
         for host in &explicit {
             validate_authority(VAR, host)?;
         }
-        return Ok(explicit);
+        return Ok(explicit.iter().map(|h| canonical_authority(h)).collect());
     }
 
     let public_port = parse_port(vars, "PUBLIC_PORT")?;
@@ -812,8 +922,12 @@ fn parse_allowed_hosts(vars: &EnvMap, bind: SocketAddr) -> Result<Vec<String>, C
     // `host:port` would make `host:port` — and therefore `PUBLIC_PORT` —
     // decorative. Pin the port only when the operator asked for one.
     hosts.push(match public_port {
-        Some(port) => format!("{host}:{port}"),
-        None => host,
+        // A bare IPv6 host is portless; bracket it before pinning.
+        Some(port) if host.parse::<std::net::Ipv6Addr>().is_ok() => {
+            canonical_authority(&format!("[{host}]:{port}"))
+        }
+        Some(port) => canonical_authority(&format!("{host}:{port}")),
+        None => canonical_authority(&host),
     });
     hosts.dedup();
     Ok(hosts)
@@ -833,15 +947,66 @@ fn validate_authority(var: &'static str, value: &str) -> Result<(), ConfigError>
             because: "the value contains userinfo (embedded credentials)".to_string(),
         });
     }
-    if http::uri::Authority::try_from(value).is_err() {
-        return Err(ConfigError::Invalid {
-            var,
-            expected: "a hostname, optionally with a port (e.g. \"mcp.example.com:8000\")",
-            // No echo: a malformed authority may carry credentials.
-            because: "the value is not a valid host authority".to_string(),
-        });
+    let invalid = |because: &str| ConfigError::Invalid {
+        var,
+        expected: "a hostname, optionally with a port (e.g. \"mcp.example.com:8000\")",
+        // No echo: a malformed authority may carry credentials or a
+        // secret-bearing path/query.
+        because: because.to_string(),
+    };
+    if value.parse::<IpAddr>().is_ok() {
+        return Ok(());
+    }
+    // A bracketed IP literal may be followed only by an optional
+    // :port; any other suffix is laundered past Authority::host().
+    if let Some(rest) = value.strip_prefix('[') {
+        let Some((_, remainder)) = rest.split_once(']') else {
+            return Err(invalid("the value is not a valid host authority"));
+        };
+        if !remainder.is_empty() && !remainder.starts_with(':') {
+            return Err(invalid("the value is not a valid host authority"));
+        }
+    }
+    let authority = http::uri::Authority::try_from(value)
+        .map_err(|_| invalid("the value is not a valid host authority"))?;
+    if !is_valid_hostname(authority.host()) {
+        return Err(invalid("the value is not a valid hostname"));
+    }
+    // A present-but-malformed or zero port reads as unspecified
+    // (match-any-port) downstream, silently widening the allowlist.
+    if raw_port(value).is_some_and(|port| !is_valid_port(port)) {
+        return Err(invalid("the value has an invalid port"));
     }
     Ok(())
+}
+
+/// Canonical stored form of a validated authority entry: IP literals
+/// in canonical spelling (bracketed IPv6 only when a port follows,
+/// matching the loopback entries), hostnames lowercased. A verbatim
+/// non-canonical entry could never match a request authority.
+fn canonical_authority(value: &str) -> String {
+    if let Some(ip) = canonical_ip(value) {
+        return canonical_ip_form(ip, false);
+    }
+    let (host, port) = if let Some(rest) = value.strip_prefix('[') {
+        match rest.split_once(']') {
+            Some((inner, suffix)) => (inner, suffix.strip_prefix(':')),
+            None => (value, None),
+        }
+    } else {
+        match value.rsplit_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (value, None),
+        }
+    };
+    let host = match canonical_ip(host) {
+        Some(ip) => canonical_ip_form(ip, port.is_some()),
+        None => host.to_ascii_lowercase(),
+    };
+    match port {
+        Some(port) => format!("{host}:{port}"),
+        None => host,
+    }
 }
 
 /// `PUBLIC_SCHEME` defaults to `https` only when `PUBLIC_PORT == 443`,
@@ -897,7 +1062,26 @@ fn parse_public_base(vars: &EnvMap, bind: SocketAddr) -> Result<Url, ConfigError
     let public_port = parse_port(vars, "PUBLIC_PORT")?;
     let public_host = optional(vars, "PUBLIC_HOST");
     let scheme = parse_public_scheme(vars, public_port)?;
+    if let Some(host) = &public_host {
+        // Unconditional: with an explicit REDMINE_MCP_ALLOWED_HOSTS the
+        // derived-allowlist validation never runs, and a path/query/
+        // fragment form would be emitted to clients in /files URLs.
+        validate_authority("PUBLIC_HOST", host)?;
+    }
     let raw = if let Some(host) = public_host {
+        if public_port.is_some() && canonical_ip(&host).is_none() && raw_port(&host).is_some() {
+            return Err(ConfigError::Conflict {
+                because: "PUBLIC_HOST already carries a port and PUBLIC_PORT is also set; \
+                          set the port in exactly one of them"
+                    .to_string(),
+            });
+        }
+        // A bare IPv6 literal needs brackets in a URL authority.
+        let host = if host.parse::<std::net::Ipv6Addr>().is_ok() {
+            format!("[{host}]")
+        } else {
+            host
+        };
         match public_port {
             Some(port) => format!("{scheme}://{host}:{port}"),
             None => format!("{scheme}://{host}"),
@@ -982,8 +1166,8 @@ fn parse_http(vars: &EnvMap) -> Result<HttpConfig, ConfigError> {
     })
 }
 
-/// Validates `REDMINE_MCP_BASE_URL`: absolute, scheme `http`/`https`, no
-/// userinfo, no query, no fragment. A trailing slash is not rejected — Url
+/// Validates `REDMINE_MCP_BASE_URL`: absolute, scheme `http`/`https`,
+/// valid hostname, non-zero port, no userinfo, no query, no fragment. A trailing slash is not rejected — Url
 /// forces one on a root path regardless — but every consumer that appends a
 /// path to this value (the `WWW-Authenticate` challenge, discovery documents)
 /// must strip it first; see `auth::oauth`'s challenge builder.
@@ -1013,23 +1197,11 @@ fn parse_oauth_base_url(vars: &EnvMap) -> Result<Url, ConfigError> {
         });
     }
     reject_userinfo(&url, &raw, VAR, "the URL contains userinfo")?;
-    if url.query().is_some() {
-        return Err(ConfigError::Invalid {
-            var: VAR,
-            expected: "a URL without a query string",
-            because: "the URL contains a query string".to_string(),
-        });
-    }
-    if url.fragment().is_some() {
-        return Err(ConfigError::Invalid {
-            var: VAR,
-            expected: "a URL without a fragment",
-            because: "the URL contains a fragment".to_string(),
-        });
-    }
+    reject_bad_url_host(&url, &raw, VAR)?;
+    reject_query_fragment(&url, VAR)?;
     let is_loopback = url.host_str().is_some_and(|host| {
         host.eq_ignore_ascii_case("localhost")
-            || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+            || canonical_ip(host).is_some_and(|ip| ip.is_loopback())
     });
     if url.scheme() == "http" && !is_loopback {
         tracing::warn!(
@@ -1540,6 +1712,57 @@ fn reject_userinfo(
     Ok(())
 }
 
+/// Rejects a query string or fragment in a config URL that is emitted
+/// to clients: either can carry a secret and is never meaningful there.
+fn reject_query_fragment(url: &Url, var: &'static str) -> Result<(), ConfigError> {
+    if url.query().is_some() {
+        return Err(ConfigError::Invalid {
+            var,
+            expected: "a URL without a query string",
+            because: "the URL contains a query string".to_string(),
+        });
+    }
+    if url.fragment().is_some() {
+        return Err(ConfigError::Invalid {
+            var,
+            expected: "a URL without a fragment",
+            because: "the URL contains a fragment".to_string(),
+        });
+    }
+    Ok(())
+}
+
+/// Rejects a config URL whose host is not a valid hostname or whose
+/// present port is empty, malformed, or zero: the value is stored,
+/// logged, and emitted to clients, so a sub-delim host suffix must
+/// not launder a secret into it, and a present-but-empty port (which
+/// URL parsing normalises to unspecified) must not slip through.
+/// `raw` is the unparsed value; userinfo is already rejected by the
+/// caller, so its authority carries no credentials.
+fn reject_bad_url_host(url: &Url, raw: &str, var: &'static str) -> Result<(), ConfigError> {
+    if !url.host_str().is_some_and(is_valid_hostname) {
+        return Err(ConfigError::Invalid {
+            var,
+            expected: "a URL with a valid hostname",
+            because: "the URL host is not a valid hostname".to_string(),
+        });
+    }
+    let authority = raw
+        .split_once("://")
+        .map_or(raw, |(_, rest)| rest)
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    if raw_port(authority).is_some_and(|port| !is_valid_port(port)) {
+        return Err(ConfigError::Invalid {
+            var,
+            expected: "a URL with a valid hostname and a non-zero port",
+            because: "the URL port is empty, malformed, or zero".to_string(),
+        });
+    }
+    Ok(())
+}
+
 fn parse_public_url_rewrite(vars: &EnvMap) -> Result<Option<Url>, ConfigError> {
     const VAR: &str = "REDMINE_PUBLIC_URL";
     let Some(raw) = optional(vars, VAR) else {
@@ -1558,6 +1781,8 @@ fn parse_public_url_rewrite(vars: &EnvMap) -> Result<Option<Url>, ConfigError> {
         });
     }
     reject_userinfo(&url, &raw, VAR, "the URL contains userinfo")?;
+    reject_query_fragment(&url, VAR)?;
+    reject_bad_url_host(&url, &raw, VAR)?;
     Ok(Some(url))
 }
 
@@ -3328,8 +3553,9 @@ mod tests {
 
     #[test]
     fn public_host_with_userinfo_is_invalid() {
-        // Both paths: derived allowlist and explicit allowlist, where
-        // PUBLIC_HOST only reaches the constructed public_base URL.
+        // Both paths: derived allowlist (validate_authority) and
+        // explicit allowlist, where PUBLIC_HOST is only validated by
+        // parse_public_base.
         for host in [
             "user:pass@mcp.example.com",
             "user@mcp.example.com",
@@ -3432,6 +3658,247 @@ mod tests {
     }
 
     #[test]
+    fn allowed_origins_must_be_bare_origins() {
+        // A path/query/fragment (or non-http scheme) can never match a
+        // browser Origin, and the entry is boot-logged verbatim, so a
+        // credential-bearing form must be rejected without echo.
+        for origin in [
+            "https://app.example.com/cb",
+            "https://app.example.com/cb?token=SECRET",
+            "https://app.example.com/@user:pass",
+            "https://app.example.com/#frag",
+            "ftp://app.example.com",
+            "https://app.example.com:99999",
+            // URL normalization must not launder a credential path into
+            // a bare origin: dot segments and backslash separators.
+            "https://app.example.com/SECRET/..",
+            "https://app.example.com/user:pass/..",
+            "https://app.example.com\\SECRET",
+            "https://app.example.com/%2e%2e/SECRET",
+        ] {
+            let err = http(&[("REDMINE_MCP_ALLOWED_ORIGINS", origin)]).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    ConfigError::Invalid {
+                        var: "REDMINE_MCP_ALLOWED_ORIGINS",
+                        ..
+                    }
+                ),
+                "{origin} must be rejected"
+            );
+            assert!(
+                !format!("{err:?}").contains("SECRET") && !format!("{err:?}").contains("pass"),
+                "the error must not echo the entry"
+            );
+        }
+        // A trailing slash is the bare origin and stays accepted;
+        // entries are stored canonicalised, as a browser Origin is.
+        let cfg = http(&[("REDMINE_MCP_ALLOWED_ORIGINS", "https://app.example.com/")])
+            .expect("trailing slash should be valid");
+        assert_eq!(cfg.allowed_origins, ["https://app.example.com"]);
+        let cfg = http(&[("REDMINE_MCP_ALLOWED_ORIGINS", "HTTPS://APP.EXAMPLE.COM:443")])
+            .expect("non-canonical origin should be valid");
+        assert_eq!(cfg.allowed_origins, ["https://app.example.com"]);
+    }
+
+    #[test]
+    fn public_host_must_be_a_bare_authority_even_with_explicit_allowlist() {
+        // With REDMINE_MCP_ALLOWED_HOSTS set, PUBLIC_HOST bypasses the
+        // derived-allowlist validation; a path/query/fragment form would
+        // be emitted to clients in /files/{uuid} URIs.
+        for host in [
+            "mcp.example.com/SECRET/",
+            "mcp.example.com?token=SECRET",
+            "mcp.example.com#frag",
+            "mcp.example.com:99999",
+        ] {
+            let err = http(&[
+                ("SERVER_HOST", "0.0.0.0"),
+                ("REDMINE_MCP_ALLOWED_HOSTS", "mcp.example.com"),
+                ("PUBLIC_HOST", host),
+            ])
+            .unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    ConfigError::Invalid {
+                        var: "PUBLIC_HOST",
+                        ..
+                    }
+                ),
+                "{host} must be rejected"
+            );
+            assert!(
+                !format!("{err:?}").contains("SECRET"),
+                "the error must not echo the value"
+            );
+        }
+    }
+
+    #[test]
+    fn redmine_and_public_urls_reject_query_and_fragment() {
+        // Both values are emitted to clients (discovery issuer/endpoints,
+        // rewritten content_urls); a query/fragment can carry a secret
+        // and is never meaningful there.
+        for suffix in ["/?token=SECRET", "/#SECRET", "/redmine?token=SECRET"] {
+            let vars = map(&[
+                ("REDMINE_URL", &format!("https://example.com{suffix}")),
+                ("REDMINE_API_KEY", "k"),
+            ]);
+            let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    ConfigError::Invalid {
+                        var: "REDMINE_URL",
+                        ..
+                    }
+                ),
+                "REDMINE_URL{suffix} must be rejected"
+            );
+            assert!(!format!("{err:?}").contains("SECRET"));
+
+            let mut vars = valid_legacy();
+            vars.insert(
+                "REDMINE_PUBLIC_URL".to_string(),
+                format!("https://public.example.com{suffix}"),
+            );
+            let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    ConfigError::Invalid {
+                        var: "REDMINE_PUBLIC_URL",
+                        ..
+                    }
+                ),
+                "REDMINE_PUBLIC_URL{suffix} must be rejected"
+            );
+            assert!(!format!("{err:?}").contains("SECRET"));
+        }
+    }
+
+    #[test]
+    fn config_urls_reject_empty_and_zero_ports() {
+        // URL parsing normalises a present-but-empty port to
+        // unspecified; it must still be rejected on every config URL.
+        for suffix in [":", ":0"] {
+            let vars = map(&[
+                ("REDMINE_URL", &format!("https://example.com{suffix}")),
+                ("REDMINE_API_KEY", "k"),
+            ]);
+            assert!(
+                matches!(
+                    Config::from_map(&vars, TransportKind::Stdio).unwrap_err(),
+                    ConfigError::Invalid {
+                        var: "REDMINE_URL",
+                        ..
+                    }
+                ),
+                "REDMINE_URL port {suffix:?} must be rejected"
+            );
+            let mut vars = valid_legacy();
+            vars.insert(
+                "REDMINE_PUBLIC_URL".to_string(),
+                format!("https://public.example.com{suffix}"),
+            );
+            assert!(
+                matches!(
+                    Config::from_map(&vars, TransportKind::Stdio).unwrap_err(),
+                    ConfigError::Invalid {
+                        var: "REDMINE_PUBLIC_URL",
+                        ..
+                    }
+                ),
+                "REDMINE_PUBLIC_URL port {suffix:?} must be rejected"
+            );
+            let mut vars = valid_oauth();
+            vars.insert(
+                "REDMINE_MCP_BASE_URL".to_string(),
+                format!("https://mcp.example.com{suffix}"),
+            );
+            assert!(
+                matches!(
+                    Config::from_map(&vars, TransportKind::Http).unwrap_err(),
+                    ConfigError::Invalid {
+                        var: "REDMINE_MCP_BASE_URL",
+                        ..
+                    }
+                ),
+                "REDMINE_MCP_BASE_URL port {suffix:?} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn public_host_bare_ipv6_and_double_port() {
+        let cfg = http(&[
+            ("SERVER_HOST", "0.0.0.0"),
+            ("REDMINE_MCP_ALLOWED_HOSTS", "mcp.example.com"),
+            ("PUBLIC_HOST", "::1"),
+        ])
+        .expect("bare IPv6 PUBLIC_HOST should be valid");
+        assert_eq!(cfg.public_base.as_str(), "http://[::1]/");
+        let err = http(&[
+            ("SERVER_HOST", "0.0.0.0"),
+            ("PUBLIC_HOST", "mcp.example.com:8443"),
+            ("PUBLIC_PORT", "443"),
+        ])
+        .unwrap_err();
+        assert!(matches!(err, ConfigError::Conflict { .. }), "{err:?}");
+        // A bare IPv6 PUBLIC_HOST is portless, so PUBLIC_PORT pins it
+        // instead of conflicting, in both allowlist paths.
+        let cfg = http(&[
+            ("SERVER_HOST", "0.0.0.0"),
+            ("PUBLIC_HOST", "::1"),
+            ("PUBLIC_PORT", "443"),
+        ])
+        .expect("bare IPv6 with PUBLIC_PORT should be valid");
+        assert!(cfg.allowed_hosts.iter().any(|h| h == "[::1]:443"));
+        let cfg = http(&[
+            ("SERVER_HOST", "0.0.0.0"),
+            ("PUBLIC_HOST", "0:0:0:0:0:0:0:1"),
+            ("PUBLIC_PORT", "443"),
+        ])
+        .expect("non-canonical IPv6 with PUBLIC_PORT should be valid");
+        assert!(cfg.allowed_hosts.iter().any(|h| h == "[::1]:443"));
+        assert_eq!(cfg.public_base.as_str(), "https://[::1]/");
+        // Signed standalone ports reject like authority ports.
+        assert!(http(&[("SERVER_PORT", "+443")]).is_err());
+        assert!(
+            http(&[
+                ("SERVER_HOST", "0.0.0.0"),
+                ("PUBLIC_HOST", "mcp.example.com"),
+                ("PUBLIC_PORT", "+443"),
+            ])
+            .is_err()
+        );
+        // Non-canonical IP allowlist entries store canonicalised.
+        let cfg = http(&[("REDMINE_MCP_ALLOWED_HOSTS", "[0:0:0:0:0:0:0:1]:8443")])
+            .expect("IP allowlist should be valid");
+        assert_eq!(cfg.allowed_hosts, ["[::1]:8443"]);
+        // IPv4-mapped IPv6 stores in WHATWG form, as candidates carry it.
+        let cfg = http(&[("REDMINE_MCP_ALLOWED_HOSTS", "[::ffff:127.0.0.1]:8443")])
+            .expect("mapped IPv6 allowlist should be valid");
+        assert_eq!(cfg.allowed_hosts, ["[::ffff:7f00:1]:8443"]);
+        // Non-canonical IPv4 spellings reject, never store unmatchable.
+        assert!(http(&[("REDMINE_MCP_ALLOWED_HOSTS", "127.000.0.1")]).is_err());
+        assert!(http(&[("REDMINE_MCP_ALLOWED_HOSTS", "0x7f000001")]).is_err());
+        assert!(http(&[("SERVER_HOST", "0.0.0.0"), ("PUBLIC_HOST", "0x08080808"),]).is_err());
+        for host in ["127.0.0.1.", "example.123", "0x"] {
+            assert!(
+                http(&[("REDMINE_MCP_ALLOWED_HOSTS", host)]).is_err(),
+                "{host} must be rejected"
+            );
+            assert!(
+                http(&[("SERVER_HOST", "0.0.0.0"), ("PUBLIC_HOST", host)]).is_err(),
+                "PUBLIC_HOST {host} must be rejected"
+            );
+        }
+    }
+
+    #[test]
     fn public_scheme_error_does_not_echo_the_value() {
         let err = http(&[("PUBLIC_SCHEME", "user:pass@host")]).unwrap_err();
         assert!(matches!(
@@ -3442,6 +3909,143 @@ mod tests {
             }
         ));
         assert!(!format!("{err:?}").contains("pass"));
+    }
+
+    #[test]
+    fn host_surfaces_reject_malformed_ports_and_secret_bearing_hosts() {
+        // A malformed/empty port must not widen to match-any-port, and a
+        // sub-delim host suffix must not launder a secret into stored,
+        // boot-logged, or client-emitted values.
+        for host in [
+            "mcp.example.com:99999",
+            "mcp.example.com:abc",
+            "mcp.example.com:",
+            "mcp.example.com:0",
+            ":443",
+            "mcp.example.com;token=SECRET",
+            "*.example.com",
+            "mcp..example.com",
+            "-mcp.example.com",
+            "[::1];token=SECRET",
+            "[::1]junk:443",
+            "[example.com];token=SECRET",
+            "mcp.example.com:+443",
+        ] {
+            let err = http(&[
+                ("REDMINE_MCP_ALLOWED_HOSTS", host),
+                ("PUBLIC_HOST", "mcp.example.com"),
+            ])
+            .unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    ConfigError::Invalid {
+                        var: "REDMINE_MCP_ALLOWED_HOSTS",
+                        ..
+                    }
+                ),
+                "{host} must be rejected"
+            );
+            assert!(!format!("{err:?}").contains("SECRET"));
+        }
+        for origin in [
+            "https://app.example.com:",
+            "https://app.example.com:/",
+            "https://app.example.com:0",
+            "https://app.example.com;token=SECRET",
+            "https://app.example.com%3Btoken%3DSECRET",
+            "https://*.example.com",
+        ] {
+            let err = http(&[("REDMINE_MCP_ALLOWED_ORIGINS", origin)]).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    ConfigError::Invalid {
+                        var: "REDMINE_MCP_ALLOWED_ORIGINS",
+                        ..
+                    }
+                ),
+                "{origin} must be rejected"
+            );
+            assert!(!format!("{err:?}").contains("SECRET"));
+        }
+        // PUBLIC_HOST and the three config URLs share the grammar.
+        let err = http(&[
+            ("SERVER_HOST", "0.0.0.0"),
+            ("REDMINE_MCP_ALLOWED_HOSTS", "mcp.example.com"),
+            ("PUBLIC_HOST", "mcp.example.com;token=SECRET"),
+        ])
+        .unwrap_err();
+        assert!(matches!(
+            err,
+            ConfigError::Invalid {
+                var: "PUBLIC_HOST",
+                ..
+            }
+        ));
+        assert!(!format!("{err:?}").contains("SECRET"));
+        for (var, url) in [
+            ("REDMINE_URL", "https://example.com;token=SECRET"),
+            (
+                "REDMINE_PUBLIC_URL",
+                "https://public.example.com;token=SECRET",
+            ),
+        ] {
+            let mut vars = valid_legacy();
+            vars.insert(var.to_string(), url.to_string());
+            let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+            assert!(
+                matches!(err, ConfigError::Invalid { var: v, .. } if v == var),
+                "{var} secret host must be rejected"
+            );
+            assert!(!format!("{err:?}").contains("SECRET"));
+        }
+        let mut vars = valid_oauth();
+        vars.insert(
+            "REDMINE_MCP_BASE_URL".to_string(),
+            "https://mcp.example.com;token=SECRET".to_string(),
+        );
+        let err = Config::from_map(&vars, TransportKind::Http).unwrap_err();
+        assert!(matches!(
+            err,
+            ConfigError::Invalid {
+                var: "REDMINE_MCP_BASE_URL",
+                ..
+            }
+        ));
+        assert!(!format!("{err:?}").contains("SECRET"));
+    }
+
+    #[test]
+    fn mcp_path_rejects_non_path_characters() {
+        for bad in [
+            "/mcp\\SECRET",
+            "/mcp\"SECRET",
+            "/mcp\u{1b}[31m",
+            "/mcp\u{7f}",
+            "/%2e%2e/mcp",
+            "/mcp/%2E%2E",
+            "/mcp/%zz",
+            "/mcp%2",
+            "/mcp%+2",
+            "/mcp%2/x",
+            "/mcp//x",
+            "/mcp//",
+            "/mcp/./x",
+        ] {
+            let err = http(&[("FASTMCP_STREAMABLE_HTTP_PATH", bad)]).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    ConfigError::Invalid {
+                        var: "FASTMCP_STREAMABLE_HTTP_PATH",
+                        ..
+                    }
+                ),
+                "{bad:?} must be rejected"
+            );
+            assert!(!format!("{err:?}").contains("SECRET"));
+        }
     }
 
     #[test]
@@ -3527,6 +4131,10 @@ mod tests {
         }
         let cfg = http(&[("FASTMCP_STREAMABLE_HTTP_PATH", "/api/mcp")]).expect("should be valid");
         assert_eq!(cfg.mcp_path, "/api/mcp");
+        // A single trailing slash stays valid; interior empty segments
+        // (`/mcp//x`, pinned above) do not.
+        let cfg = http(&[("FASTMCP_STREAMABLE_HTTP_PATH", "/mcp/")]).expect("should be valid");
+        assert_eq!(cfg.mcp_path, "/mcp/");
     }
 
     #[test]
