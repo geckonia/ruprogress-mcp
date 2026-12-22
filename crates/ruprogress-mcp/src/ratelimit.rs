@@ -241,6 +241,51 @@ mod tests {
     }
 
     #[test]
+    fn deny_retry_after_is_exactly_one_second_at_one_rps() {
+        let limiter: Limiter<&str> = Limiter::new(1, 1, 10);
+        let t0 = Instant::now();
+        assert!(allowed(&limiter.check("a", t0)));
+        // Empty bucket: a full token of deficit at one token per second.
+        let Decision::Deny {
+            retry_after_secs, ..
+        } = limiter.check("a", t0)
+        else {
+            panic!("expected Deny");
+        };
+        assert_eq!(retry_after_secs, 1);
+        // Half-refilled: half a token of deficit is a half-second wait,
+        // reported as one second, never more.
+        let Decision::Deny {
+            retry_after_secs, ..
+        } = limiter.check("a", t0 + Duration::from_millis(500))
+        else {
+            panic!("expected Deny");
+        };
+        assert_eq!(retry_after_secs, 1);
+    }
+
+    #[test]
+    fn deny_retry_after_divides_the_deficit_by_the_refill_rate() {
+        // At 1 rps dividing and multiplying by the rate agree, so the test
+        // above cannot see the division. At 4 rps a full token of deficit
+        // is a quarter-second wait, reported as one second; multiplying
+        // instead would report four. The `%`, `.ceil()` and clamp-floor
+        // variants of this computation are equivalent for every reachable
+        // input (integer rps >= 1, deficit <= 1 token, so the clamped
+        // result is always 1) and are deliberately not pinned.
+        let limiter: Limiter<&str> = Limiter::new(4, 1, 10);
+        let t0 = Instant::now();
+        assert!(allowed(&limiter.check("a", t0)));
+        let Decision::Deny {
+            retry_after_secs, ..
+        } = limiter.check("a", t0)
+        else {
+            panic!("expected Deny");
+        };
+        assert_eq!(retry_after_secs, 1);
+    }
+
+    #[test]
     fn a_second_denial_in_a_row_is_not_a_new_transition() {
         let limiter: Limiter<&str> = Limiter::new(1, 1, 10);
         let now = Instant::now();
