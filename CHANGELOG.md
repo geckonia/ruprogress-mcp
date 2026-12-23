@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0](https://github.com/geckonia/ruprogress-mcp/compare/v0.13.0...v0.14.0) - 2026-12-23
+
+### Fixed
+
+- *(config)* [**breaking**] reject malformed host, port and path config
+- *(config)* reject userinfo in every config URL and authority
+
+### Other
+
+- pin retry-after and log-format labels
+- narration tree scan, fix flagged comments
+
 ## [0.13.0](https://github.com/geckonia/ruprogress-mcp/compare/v0.12.2...v0.13.0) - 2026-11-30
 
 ### Added
