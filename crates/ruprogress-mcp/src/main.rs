@@ -36,7 +36,7 @@ struct Cli {
     #[arg(long)]
     print_config: bool,
     /// GET `/livez` on the local `SERVER_PORT` and exit 0/1. The container
-    /// `HEALTHCHECK`: distroless has no shell and no `curl`, so the binary
+    /// `HEALTHCHECK`: the micro runtime has no curl, so the binary
     /// has to check itself.
     #[arg(long)]
     healthcheck: bool,
