@@ -13,7 +13,7 @@ cargo install ruprogress-mcp
 ruprogress-mcp --print-config   # resolve and check the config, then exit
 ```
 
-Or run the container image — a distroless, non-root, multi-arch (amd64/arm64)
+Or run the container image — an openSUSE BCI micro, non-root, multi-arch (amd64/arm64)
 build published on every release:
 
 ```sh

@@ -49,7 +49,7 @@ url         = { workspace = true }
 rand        = { workspace = true }
 sha2        = { workspace = true }
 # Real dependency, not dev-only: `--healthcheck` (main.rs) GETs /livez itself,
-# since distroless has no shell/curl for the container HEALTHCHECK to run.
+# since the micro runtime has no curl for the container HEALTHCHECK to run.
 reqwest     = { workspace = true }
 
 [dev-dependencies]

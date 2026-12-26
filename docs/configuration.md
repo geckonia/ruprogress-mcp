@@ -418,8 +418,8 @@ answers only the question it exists to answer.
 
 `ruprogress-mcp --healthcheck` sends one `GET http://127.0.0.1:<port>/livez`,
 prints nothing, and exits `0` if it answered with a success status or `1`
-otherwise. The container image's `HEALTHCHECK` is exactly this — the distroless
-runtime has no shell and no `curl`, so the binary has to probe itself:
+otherwise. The container image's `HEALTHCHECK` is exactly this — the micro
+runtime has no curl, so the binary has to probe itself:
 
 ```yaml
 healthcheck:

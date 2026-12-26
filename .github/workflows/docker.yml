@@ -39,7 +39,14 @@ concurrency:
 
 jobs:
   smoke-test:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            platform: linux/amd64
+          - runner: ubuntu-24.04-arm
+            platform: linux/arm64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Buildx with the scoped layer cache through the shared
@@ -51,13 +58,13 @@ jobs:
         uses: geckonia/shared-ci-actions/docker-build@263a3d581834c92ecdb61b7ab3e81bcb6a53c310 # v3.1.0
         with:
           context: .
-          platforms: linux/amd64
+          platforms: ${{ matrix.platform }}
           tags: ruprogress-mcp:smoke
           cache-scope: ruprogress-mcp
           cache-save-if-main: "true"
           load: "true"
           push: "false"
-      # distroless has no shell, so `--help` is the cheapest "does the
+      # --help is the cheapest "does the
       # dynamic loader resolve" probe — the check that would have caught a
       # builder/runtime glibc mismatch.
       - name: Loader smoke test

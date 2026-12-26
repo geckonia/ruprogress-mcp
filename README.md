@@ -175,7 +175,7 @@ caveat this IP-keying implies.
 
 ## Docker
 
-A distroless, non-root image, published as a multi-arch (amd64/arm64) manifest
+An openSUSE BCI micro, non-root image, published as a multi-arch (amd64/arm64) manifest
 at `ghcr.io/geckonia/ruprogress-mcp` on every release. To build it locally on
 Apple silicon, pin the build to `arm64` explicitly — an unpinned build silently
 produces `amd64` under emulation:
@@ -218,7 +218,7 @@ docker run --rm -p 8000:8000 \
 ```
 
 The image's own `HEALTHCHECK` runs `ruprogress-mcp --healthcheck` against
-`/livez` (distroless has no shell or `curl` to run one another way) and never
+`/livez` (the micro runtime carries no curl to run one another way) and never
 `/readyz` — a Redmine outage must not turn into a container restart loop. Point
 an orchestrator's own readiness probe at `/readyz` separately.
 

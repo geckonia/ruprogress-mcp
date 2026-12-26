@@ -1,5 +1,5 @@
-//! `--healthcheck`: the container `HEALTHCHECK` command (distroless has no
-//! shell/curl to run one). Exercises the real binary, not the `/livez`
+//! `--healthcheck`: the container `HEALTHCHECK` command (the micro runtime has no
+//! curl to run one). Exercises the real binary, not the `/livez`
 //! handler directly, since the point under test is the CLI's exit code.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
