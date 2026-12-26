@@ -607,7 +607,7 @@ fn parse_mcp_path(vars: &EnvMap) -> Result<String, ConfigError> {
     // survive; dot segments (raw or percent-encoded) and interior
     // empty segments would make the advertised resource differ from
     // the served route under client normalization. A single trailing
-    // slash is kept valid: it boots today and hides nothing.
+    // slash is kept valid: it boots and hides nothing.
     let segments = path[1..].strip_suffix('/').unwrap_or(&path[1..]);
     for segment in segments.split('/') {
         if segment.is_empty() {

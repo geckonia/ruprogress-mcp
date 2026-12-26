@@ -49,7 +49,7 @@ const WRITE_SCOPES: &[&str] = &[
     "edit_time_entries",      // manage_time_entry(action=update)
     "manage_versions",        // manage_redmine_version
     "manage_categories",      // manage_issue_category
-    "manage_wiki",            // wiki administration; not required by any MCP tool today
+    "manage_wiki",            // wiki administration; not required by any MCP tool
     "edit_wiki_pages",        // manage_redmine_wiki_page(action=create|update)
     "rename_wiki_pages",      // manage_redmine_wiki_page(action=rename)
     "delete_wiki_pages",      // manage_redmine_wiki_page(action=delete)

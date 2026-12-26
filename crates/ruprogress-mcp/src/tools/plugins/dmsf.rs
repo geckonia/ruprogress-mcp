@@ -5,9 +5,7 @@
 //! The plugin's wire shapes here are synthetic, derived from the reference
 //! implementation's handling of the plugin rather than a live capture — see
 //! `crates/redmine-client/tests/fixtures/README.md`'s plugin fixtures
-//! section. Unlike the other three plugin families, `redmine_dmsf` is
-//! open-source (GPL v2), so its wire shapes could in principle be verified
-//! against a live instance. Parameters are flat and typed rather than the
+//! section. Parameters are flat and typed rather than the
 //! reference's untyped `fields` dict (P4): an unknown key is rejected, not
 //! silently dropped.
 

@@ -15,7 +15,7 @@ panic         = "unwind"
 [workspace.package]
 version      = "0.14.0"
 edition      = "2024"
-rust-version = "1.96"          # raised from rmcp 3.x's 1.88 floor; see docs/adr/0003
+rust-version = "1.96"          # above rmcp 3.x's 1.88 floor; see docs/adr/0003
 license      = "MIT"
 repository   = "https://github.com/geckonia/ruprogress-mcp"
 

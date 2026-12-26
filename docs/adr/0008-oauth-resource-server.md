@@ -11,8 +11,8 @@ authorization server (`oauth-proxy`, explicitly out of scope for v1.0), or (3)
 be a pure OAuth *resource server*: validate a token someone else issued, by
 asking its issuer.
 
-Two findings, verified against the vendored dependencies (`rmcp` 3.1.1,
-`reqwest` 0.13.4), decided this ADR:
+Two findings about the vendored dependencies (`rmcp` 3.1.1,
+`reqwest` 0.13.4) decide this ADR:
 
 - **rmcp ships no server-side OAuth support.** Its `auth` feature and
   `transport::auth` module are an OAuth *client* (this process authenticating

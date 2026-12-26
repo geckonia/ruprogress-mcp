@@ -1184,13 +1184,12 @@ impl Scoped<'_> {
     /// This is a **create-only** shortcut, not a general `include=` option
     /// for `POST`: `IssuesController#create` re-renders `show.api.rsb` (the
     /// same template `GET /issues/{id}.json` uses), gated on
-    /// `params[:include]` exactly as `GET` is — undocumented for `POST`, but
-    /// verified against `redmine/redmine` master and `5.1-stable`
-    /// (2026-08-22). It must never be generalised to a caller-chosen
+    /// `params[:include]` exactly as `GET` is — undocumented for `POST`.
+    /// It must never be generalised to a caller-chosen
     /// [`issue::IssueInclude`] list: `include=journals` on create 500s,
-    /// because `@journals` is `nil` in the create action (also verified
-    /// live) — only `attachments` is safe here, hardcoded rather than
-    /// exposed as a parameter.
+    /// because `@journals` is `nil` in the create action — only
+    /// `attachments` is safe here, hardcoded rather than exposed as a
+    /// parameter.
     ///
     /// # Errors
     ///
@@ -1249,8 +1248,8 @@ impl Scoped<'_> {
     }
 
     /// `GET /issues/{issue_id}/relations.json` — no pagination envelope at
-    /// all (not even `total_count`; verified against
-    /// `issue_relations/index.api.rsb`).
+    /// all, not even `total_count` (`issue_relations/index.api.rsb` has no
+    /// `api_meta` call).
     ///
     /// # Errors
     ///
@@ -1440,8 +1439,7 @@ impl Scoped<'_> {
     /// `DELETE /issue_categories/{id}.json`, optionally with a
     /// `reassign_to_id` query parameter to bulk-reassign the category's
     /// issues instead of leaving them uncategorised (a top-level query
-    /// parameter, not nested under `issue_category` — confirmed against
-    /// `test/integration/api_test/issue_categories_test.rb`).
+    /// parameter, not nested under `issue_category`).
     ///
     /// # Errors
     ///

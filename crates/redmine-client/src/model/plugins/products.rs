@@ -23,9 +23,8 @@ pub struct ProductQuery {
     pub project_id: Option<ProjectIdent>,
 }
 
-/// A `RedmineUP` product. Every field but `id` is `#[serde(default)]`: the
-/// reference implementation has observed plugin versions that omit any of
-/// them.
+/// A `RedmineUP` product. Every field but `id` is `#[serde(default)]`:
+/// some plugin versions omit any of them.
 #[non_exhaustive]
 #[derive(Debug, Clone, Deserialize)]
 pub struct Product {

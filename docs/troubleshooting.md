@@ -194,7 +194,7 @@ replicas. A restart drops all of it.
 a client already implements for ordinary token expiry, so a well-behaved
 MCP client recovers on its own. Avoid restarting the process during a burst
 of user-facing authorization flows if that's disruptive; there is no way to
-preserve state across a restart in this mode today.
+preserve state across a restart in this mode.
 
 ## `/register` returns `503 temporarily_unavailable`
 
@@ -214,8 +214,8 @@ client out of the registry.
 **Fix:** retry after a short wait, or wait out `CLIENT_IDLE_TTL` (one hour):
 a registration idle that long with no live session becomes reclaimable on
 the next capacity-pressure `/register`. A deployment that sustains 1000
-concurrent registered clients is not a configuration this mode supports
-today; there is no registry-size override to tune.
+concurrent registered clients is not a configuration this mode supports;
+there is no registry-size override to tune.
 
 ## `/authorize` answers `client_id is not a registered client` after a long idle period
 
@@ -267,7 +267,7 @@ refresh-bearing one after 30 days of last use.
 
 **Fix:** none needed for a transient spike — retry after the next
 authorization sweeps some expired sessions. A deployment that sustains
-10 000 concurrent sessions is not a configuration this mode supports today;
+10 000 concurrent sessions is not a configuration this mode supports;
 there is no session-TTL override to tune.
 
 ## `UNEXPECTED_RESPONSE` on `get_redmine_attachment`
@@ -288,9 +288,8 @@ from (e.g. the `https` form if Redmine redirects to it).
 
 ## Attachment `404`
 
-**Symptom:** `GET /files/{uuid}` (or `get_redmine_attachment` referencing a
-previously uploaded id) returns `404 not found` for an id that worked
-earlier.
+**Symptom:** `GET /files/{uuid}` (or `get_redmine_attachment` referencing an
+uploaded id) returns `404 not found`.
 
 **Cause:** attachments expire after `ATTACHMENT_EXPIRES_MINUTES` (default
 60 minutes) and are swept from disk by a periodic cleanup task
@@ -321,13 +320,12 @@ hostname or IP the container is reachable at in production.
 
 **Symptom:** the process exits immediately with a
 `REDMINE_MCP_ALLOW_UNAUTHENTICATED_NETWORK` config error, on a `legacy` auth
-mode deployment that previously started fine on a non-loopback `SERVER_HOST`.
+mode deployment on a non-loopback `SERVER_HOST`.
 
 **Cause:** a shared `REDMINE_API_KEY` authenticates this server to Redmine,
 not the caller to this server — anyone who can reach a non-loopback bind acts
-as that Redmine account. This used to only log a `WARN`; it is now a startup
-error so the risk cannot go unnoticed. This is a breaking change on upgrade
-for any existing `legacy` + non-loopback HTTP deployment.
+as that Redmine account. This is a startup error so the risk cannot go
+unnoticed.
 
 **Fix:** pick one — bind loopback (`SERVER_HOST=127.0.0.1`, the default), put
 an authenticating proxy in front, switch to

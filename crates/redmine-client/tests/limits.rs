@@ -198,8 +198,8 @@ async fn chunked_over_limit_body_with_no_content_length_is_aborted_mid_stream() 
     const LIMIT: u64 = 4 * 1024; // 4 KiB
     const TOTAL_BODY: usize = 64 * 1024 * 1024; // 64 MiB, far above LIMIT
     const CHUNK: usize = 16 * 1024;
-    // Measured kernel send/receive buffer floor for a stalled loopback
-    // connection: ~2 MiB on Linux (autotuned tcp_wmem/tcp_rmem), ~64 KiB on
+    // Kernel send/receive buffer floor for a stalled loopback connection:
+    // ~2 MiB on Linux (autotuned tcp_wmem/tcp_rmem), ~64 KiB on
     // macOS. Keep this well above either floor so it never re-triggers on a
     // kernel-tuning change; `!completed` below is the real invariant.
     const SENT_SANITY_CEILING: usize = 16 * 1024 * 1024;

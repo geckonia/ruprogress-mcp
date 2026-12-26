@@ -150,8 +150,8 @@ async fn read_only_mode_still_hides_write_tools_over_http() {
         );
     }
 
-    // `write_tools::ALL` is empty today, so the loop above proves nothing on
-    // its own. What is checkable now is that the gate lives in the router and
+    // `write_tools::ALL` is empty, so the loop above proves nothing on its
+    // own. What is checkable is that the gate lives in the router and
     // not the transport: read-only over HTTP must hide exactly what read-only
     // over stdio hides.
     let stdio = support::harness(&[("REDMINE_MCP_READ_ONLY", "true")]).await;

@@ -10,8 +10,7 @@ allow   = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception",
            "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib",
            # webpki-root-certs (via rustls-platform-verifier, pulled in by
            # reqwest's rustls TLS backend) redistributes Mozilla's root
-           # certificate bundle under this license. Permissive; reviewed
-           # 2026-08-05 when reqwest was first added.
+           # certificate bundle under this license.
            "CDLA-Permissive-2.0"]
 
 [bans]

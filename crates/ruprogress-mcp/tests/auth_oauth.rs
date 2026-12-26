@@ -964,9 +964,8 @@ async fn two_concurrent_tokens_never_cross_contaminate_identity() {
 /// `token=` field must never appear in captured `TRACE` output, across a
 /// success, a `401` (invalid token), and a `503` (introspection down).
 /// Mirrors `auth_per_user.rs`'s equivalent test for the `X-Redmine-API-Key`
-/// header. (Manually verified this assertion fails if a
-/// `tracing::debug!(?parts)` is added to the bearer-auth middleware; removed
-/// after confirming.)
+/// header. This assertion fails if a `tracing::debug!(?parts)` is added
+/// to the bearer-auth middleware.
 #[tokio::test(flavor = "current_thread")]
 async fn no_secret_appears_in_captured_trace_logs() {
     let capture = support::capture("trace").await;

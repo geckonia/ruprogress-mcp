@@ -2,16 +2,15 @@
 
 ## Context
 
-Before writing `config.rs`/`server.rs`, three open questions needed answers:
+Three open questions needed answers for `config.rs`/`server.rs`:
 whether `serve()` works over an in-process `tokio::io::duplex` pair (needed
 for an e2e test harness), which `ProtocolVersion` `ServerInfo::new()`
 defaults to, and whether enabling `rmcp`'s own `reqwest` feature alongside
 `redmine-client`'s `reqwest` dependency would cause a rustls-provider
 conflict.
 
-Verified against the actual `rmcp` 3.1.1 crate contents (downloaded from
-`static.crates.io`, not just its `main` branch) and the `rust-sdk`
-repository's `examples/` and `tests/` on 2026-08-06.
+Findings are against the `rmcp` 3.1.1 crate contents and the `rust-sdk`
+repository's `examples/` and `tests/`.
 
 ## Findings
 
@@ -35,12 +34,12 @@ repository's `examples/` and `tests/` on 2026-08-06.
    `transport-io`, and (dev) `client`. All Redmine HTTP traffic goes through
    `redmine-client`'s own `reqwest` dependency (`rustls` feature, no rmcp
    involvement). There is therefore no second `reqwest`/rustls provider in
-   the dependency graph from rmcp's side; `cargo tree -d` after adding the
-   dependency shows a single `reqwest` resolution.
+   the dependency graph from rmcp's side; `cargo tree -d` shows a single
+   `reqwest` resolution.
 
-## Verified rmcp 3.1.1 API shape
+## rmcp 3.1.1 API shape
 
-Confirmed against the actual 3.1.1 crate contents:
+Against the 3.1.1 crate contents:
 
 - `#[tool_handler]` takes only an optional `meta = ...`; identity/instructions
   come from `ServerHandler::get_info() -> ServerInfo`.
@@ -53,12 +52,12 @@ Confirmed against the actual 3.1.1 crate contents:
 - `Implementation::from_build_env()` is the default `server_info` on
   `InitializeResult::new`.
 
-One subtlety not obvious from the docs, found while implementing graceful
-shutdown: `ServiceExt::serve()` for a server **blocks until the client sends
+One subtlety not obvious from the docs: `ServiceExt::serve()` for a server
+**blocks until the client sends
 `initialize`** (`serve_server_with_ct_inner` loops on `expect_next_message`
 before returning a `RunningService`). A signal handler installed only after
-`.await`ing `serve()` — e.g. via `RunningService::cancellation_token()`, the
-first approach tried here — never sees a `SIGTERM` that arrives before a
+`.await`ing `serve()` — e.g. via `RunningService::cancellation_token()` —
+never sees a `SIGTERM` that arrives before a
 client connects, and the process dies to the *default* signal disposition
 instead of exiting cleanly. Worse, once a handler *is* installed, the same
 `SIGTERM` can independently interrupt the blocking OS thread underneath
