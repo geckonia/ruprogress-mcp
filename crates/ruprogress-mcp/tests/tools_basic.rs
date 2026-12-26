@@ -11,7 +11,7 @@ mod support;
 
 use rmcp::model::CallToolRequestParams;
 use serde_json::{Value, json};
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, ResponseTemplate};
 
 /// The tools implemented so far.
@@ -364,6 +364,58 @@ async fn get_current_user_returns_fixture_derived_content() {
             .as_str()
             .unwrap()
             .starts_with("<<<untrusted:")
+    );
+}
+
+#[tokio::test]
+async fn username_password_legacy_credential_sends_basic_auth() {
+    let h = support::harness(&[
+        ("REDMINE_USERNAME", "alice"),
+        ("REDMINE_PASSWORD", "hunter2-secret"),
+    ])
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/my/account.json"))
+        .and(header(
+            "Authorization",
+            "Basic YWxpY2U6aHVudGVyMi1zZWNyZXQ=",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "user": {
+                "id": 5,
+                "login": "alice",
+                "firstname": "Alice",
+                "lastname": "Example",
+                "mail": "alice@example.com",
+                "created_on": "2025-06-01T08:00:00Z",
+                "last_login_on": "2026-01-05T09:15:00Z"
+            }
+        })))
+        .mount(&h.redmine)
+        .await;
+    let result = h
+        .client
+        .call_tool(CallToolRequestParams::new("get_current_user"))
+        .await
+        .expect("call_tool should succeed");
+    let text = content_text(&result);
+    let body: Value = text
+        .lines()
+        .last()
+        .and_then(|l| serde_json::from_str(l).ok())
+        .expect("last content block should be the JSON body");
+    assert_eq!(body["login"], "alice");
+    // No API-key header may ride along: exactly one credential source.
+    let requests = h
+        .redmine
+        .received_requests()
+        .await
+        .expect("request recording should be enabled");
+    assert_eq!(requests.len(), 1);
+    assert!(
+        !requests[0].headers.contains_key("x-redmine-api-key"),
+        "headers: {:?}",
+        requests[0].headers
     );
 }
 

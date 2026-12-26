@@ -36,8 +36,10 @@ fn build_server(
         .collect();
     vars.entry("REDMINE_URL".to_string())
         .or_insert_with(|| redmine.uri());
-    vars.entry("REDMINE_API_KEY".to_string())
-        .or_insert_with(|| "test-api-key".to_string());
+    if !vars.contains_key("REDMINE_USERNAME") && !vars.contains_key("REDMINE_PASSWORD") {
+        vars.entry("REDMINE_API_KEY".to_string())
+            .or_insert_with(|| "test-api-key".to_string());
+    }
     // A unique dir per server, not the shared per-machine default: tests run
     // concurrently and must not trip over each other's attachment files.
     vars.entry("ATTACHMENTS_DIR".to_string())
@@ -54,7 +56,10 @@ fn build_server(
 
     let config = Config::from_map(&vars, kind).expect("test config should be valid");
 
-    let mut builder = RedmineClientBuilder::new(config.redmine.url.clone());
+    let mut builder = config
+        .redmine
+        .apply_tls_options(RedmineClientBuilder::new(config.redmine.url.clone()))
+        .expect("TLS options should apply");
     if let AuthMode::Legacy { credential } = &config.auth {
         builder = builder.credential(credential.clone());
     }
