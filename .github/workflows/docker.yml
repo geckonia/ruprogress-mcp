@@ -48,7 +48,7 @@ jobs:
       # without writing a generation main cannot read. The
       # release build in release.yml is unchanged.
       - name: Build
-        uses: geckonia/shared-ci-actions/docker-build@263a3d581834c92ecdb61b7ab3e81bcb6a53c310 # v3.1.0
+        uses: geckonia/shared-ci-actions/docker-build@a38400abff9932a0f6af988094ad3c224247b3fc # v3.3.0
         with:
           context: .
           platforms: linux/amd64

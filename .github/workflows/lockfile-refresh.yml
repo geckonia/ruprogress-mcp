@@ -32,7 +32,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
-      - uses: geckonia/shared-ci-actions/lockfile-refresh@263a3d581834c92ecdb61b7ab3e81bcb6a53c310 # v3.1.0
+      - uses: geckonia/shared-ci-actions/lockfile-refresh@a38400abff9932a0f6af988094ad3c224247b3fc # v3.3.0
         with:
           token: ${{ secrets.BUMP_PAT }}
           token-name: BUMP_PAT

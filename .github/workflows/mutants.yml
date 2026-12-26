@@ -76,7 +76,7 @@
 # local or self-hosted spend, never a scheduled matrix
 # widened until it fits.
 #
-# setup-rust and mutants ship in the same v3.1.0 release;
+# setup-rust and mutants ship in the same v3.3.0 release;
 # copy this template from that release, not from an
 # earlier one. setup-rust owns the cargo
 # cache here, so mutants sets cache false: one cache per job.
@@ -159,11 +159,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: geckonia/shared-ci-actions/setup-rust@263a3d581834c92ecdb61b7ab3e81bcb6a53c310 # v3.1.0
+      - uses: geckonia/shared-ci-actions/setup-rust@a38400abff9932a0f6af988094ad3c224247b3fc # v3.3.0
         with:
           toolchain: stable
       - id: mutants
-        uses: geckonia/shared-ci-actions/mutants@263a3d581834c92ecdb61b7ab3e81bcb6a53c310 # v3.1.0
+        uses: geckonia/shared-ci-actions/mutants@a38400abff9932a0f6af988094ad3c224247b3fc # v3.3.0
         with:
           shard: ${{ matrix.shard }}
           shards: "8"
@@ -243,7 +243,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: geckonia/shared-ci-actions
-          ref: 263a3d581834c92ecdb61b7ab3e81bcb6a53c310 # v3.1.0
+          ref: a38400abff9932a0f6af988094ad3c224247b3fc # v3.3.0
           path: .shared-ci-actions
           persist-credentials: false
       - name: Download shard counts
