@@ -31,7 +31,7 @@ jobs:
       # auto-discovered from typos.toml, and the actionlint
       # shellcheck globs are a clean no-op when no scripts
       # match.
-      - uses: geckonia/shared-ci-actions/lint@263a3d581834c92ecdb61b7ab3e81bcb6a53c310 # v3.1.0
+      - uses: geckonia/shared-ci-actions/lint@a38400abff9932a0f6af988094ad3c224247b3fc # v3.3.0
         with:
           narration-scan: both
           dependency-review-fail-on-severity: high
