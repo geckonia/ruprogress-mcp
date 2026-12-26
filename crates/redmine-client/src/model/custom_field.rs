@@ -37,7 +37,7 @@ impl Serialize for CustomFieldValue {
 
 /// One entry of a write-side `custom_fields` array:
 /// `{"id": N, "value": ...}`. Shared by every tool that writes custom
-/// fields — products today, issues from `7f` onward.
+/// fields.
 #[derive(Debug, Clone, Serialize)]
 pub struct CustomFieldWrite {
     /// The custom field's id. Values are accepted by id only in this
@@ -164,8 +164,8 @@ where
 }
 
 /// `GET /custom_fields.json` carries no pagination envelope at all
-/// (confirmed against `custom_fields/index.api.rsb`, which has no
-/// `api_meta` call) — it is also admin-only on Redmine's side.
+/// (`custom_fields/index.api.rsb` has no `api_meta` call) — it is also
+/// admin-only on Redmine's side.
 #[derive(Debug, Deserialize)]
 pub(crate) struct CustomFieldDefinitionsEnvelope {
     custom_fields: Vec<CustomFieldDefinition>,

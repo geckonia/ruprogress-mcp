@@ -431,7 +431,7 @@ async fn reusing_a_rotated_refresh_token_invalidates_the_whole_chain_and_revokes
 /// refresh B is driven 100ms in, well before A's response lands, so B
 /// observes A's redemption as still in flight. Wide timing margin because
 /// this is the one wall-clock-dependent test in the change — the invariant
-/// itself is proven deterministically by `store.rs`'s guard unit tests.
+/// itself is covered deterministically by `store.rs`'s guard unit tests.
 #[tokio::test]
 async fn concurrent_refreshes_of_the_same_token_leave_no_winner() {
     let harness = support::http_harness(&oauth_proxy_env(&[])).await;

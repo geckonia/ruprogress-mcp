@@ -7,9 +7,7 @@
 //! this plugin (whose module docstring cites the plugin's own
 //! `dmsf_upload_helper.rb` and `dmsf_files_controller#create_revision`), not
 //! a live capture — see `tests/fixtures/README.md`'s plugin fixtures
-//! section. Unlike the other three plugin families, `redmine_dmsf` is
-//! open-source, so this is the one family that could in principle be
-//! verified against a live instance.
+//! section.
 
 use std::str::FromStr;
 
@@ -78,8 +76,8 @@ pub struct DmsfNode {
 
 /// `GET /projects/{pid}/dmsf.json` responds with either
 /// `{"dmsf": {"dmsf_nodes": [...], "total_count": N}}` or a bare `[...]`
-/// array — the two shapes this client accepts (D8). Two more shapes have
-/// been observed in the wild (`{"dmsf": [...]}`, a legacy `nodes` key); both
+/// array — the two shapes this client accepts (D8). Two more shapes occur
+/// (`{"dmsf": [...]}`, a legacy `nodes` key); both
 /// are deliberately rejected as a `Decode` error naming the endpoint rather
 /// than silently tolerated, so a plugin version emitting one is loud rather
 /// than indistinguishable from an empty result. A manual `Deserialize`, not

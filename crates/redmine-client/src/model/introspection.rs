@@ -57,7 +57,7 @@ mod tests {
     #[test]
     fn debug_has_no_manual_impl_and_holds_no_secret() {
         // A canary, not a security control: `Introspection` carries no
-        // secret today, so the derived `Debug` is safe. If a future field
+        // secret, so the derived `Debug` is safe. If a future field
         // addition changes that, this test's assertion (not its existence)
         // must be revisited alongside a manual `Debug`.
         let value = Introspection {

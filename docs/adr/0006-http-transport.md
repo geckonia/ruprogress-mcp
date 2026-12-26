@@ -5,11 +5,9 @@
 The stdio transport works, but every non-local client — MCP Inspector, hosted
 assistants, anything behind a proxy — needs HTTP. rmcp 3.1.1 ships a
 `StreamableHttpService` that implements the transport *and* most of its
-security-relevant edge. An earlier design sketch assumed we would hand-roll
-those checks; reading the crate source
-(`rmcp-3.1.1/src/transport/streamable_http_server/tower.rs`, verified
-2026-08-06) showed four of five prescriptions were already implemented
-upstream.
+security-relevant edge. The crate source
+(`rmcp-3.1.1/src/transport/streamable_http_server/tower.rs`) implements
+four of five prescriptions upstream.
 
 ## Findings against rmcp 3.1.1
 
@@ -28,10 +26,9 @@ rmcp rather than trusting them.
    and HTTP version cannot be used to get around it. `RequestBodyLimitLayer`
    on top would be redundant and weaker.
 3. **`Extension<T>` does exist**, at `rmcp::handler::server::common::Extension`
-   (`impl<C, T> FromContextPart<C> for Extension<T>`, `common.rs:180`). This
-   retracts a correction recorded during the stdio work; per-request HTTP
-   headers are reachable from a tool handler, which makes per-user auth
-   cheaper than previously assumed.
+   (`impl<C, T> FromContextPart<C> for Extension<T>`, `common.rs:180`).
+   Per-request HTTP headers are reachable from a tool handler, which
+   makes per-user auth cheaper.
 4. **A blanket timeout on the MCP route is wrong.** `tower_http`'s timeout
    covers the whole response *including the body*. Even with
    `json_response = true`, rmcp falls back to `text/event-stream` if a handler
@@ -43,7 +40,7 @@ rmcp rather than trusting them.
    upstream's own tests do, and `tests/http_edge.rs` asserts `Host` validation
    still fires through the full axum layer stack.
 
-Three further findings, each contradicting the design that preceded this ADR:
+Three further findings:
 
 6. **`tower-http` 0.7 does not dedupe.** `reqwest` 0.13 depends on
    `tower-http ^0.6.8`, so requesting 0.7 in `[workspace.dependencies]`
@@ -58,10 +55,10 @@ Three further findings, each contradicting the design that preceded this ADR:
    `a_shutdown_signal_lets_an_in_flight_tool_call_finish` fails with that 500
    if the two are ever merged again.
 8. **A port-less `allowed_hosts` entry matches any port**
-   (`host_is_allowed`, `tower.rs:759`). Adding both `host` and `host:port`, as
-   originally specified, therefore makes the qualified entry — and
-   `PUBLIC_PORT` — decorative. `PUBLIC_HOST` alone now adds the bare host, and
-   `PUBLIC_PORT` replaces it with the pinned form.
+   (`host_is_allowed`, `tower.rs:759`). Adding both `host` and `host:port`
+   makes the qualified entry — and `PUBLIC_PORT` — decorative.
+   `PUBLIC_HOST` alone adds the bare host, and `PUBLIC_PORT` replaces it
+   with the pinned form.
 
 ## Decisions
 
@@ -88,9 +85,9 @@ session manager through a `type SessionManager` alias.
 
 ### D6's cost
 
-This breaks `docker run -p 8000:8000` with `SERVER_HOST=0.0.0.0` and nothing
-else. That previously worked by accident: the request arrives as
-`Host: localhost:8000`, which the loopback entries cover. Operators now add
+`docker run -p 8000:8000` with `SERVER_HOST=0.0.0.0` and nothing else
+fails: the request arrives as `Host: localhost:8000`, which the loopback
+entries cover, but no allowlist is derivable from the bind. Operators add
 `PUBLIC_HOST=localhost`. The error message names both variables and the `*`
 opt-out, because it is the thing an operator actually reads;
 `docs/configuration.md` repeats it verbatim so a search lands on it.
@@ -110,11 +107,11 @@ can reach an empty list.
 
 ## Consequences
 
-- Two shutdown paths now exist and behave differently: stdio aborts its
+- Two shutdown paths exist and behave differently: stdio aborts its
   serving task (ADR 0005's EINTR race), HTTP cancels a shared
   `CancellationToken` and drains for up to 10 s. They live in separate modules
   with the rationale attached to each.
-- Three redaction surfaces now exist with three different rules
+- Three redaction surfaces exist with three different rules
   (`--print-config`, `get_mcp_server_info`, `/readyz`). The table in
   `docs/configuration.md` exists so the next reader does not "unify" them.
 - `/readyz` is an unauthenticated Redmine liveness oracle, and it sits

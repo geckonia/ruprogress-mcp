@@ -2,12 +2,11 @@
 
 ## Context
 
-Before committing to a hand-written Redmine REST client, we ran a timeboxed
-(30 min) spike scoring `redmine-api` 0.11.5 (crates.io,
-https://github.com/taladar/redmine-api, last published 2026-06-08) against
-this project's load-bearing requirements: per-request credentials, typed
-status-code errors, a retry policy restricted to idempotent verbs, caller-
-controlled pagination caps, and rustls-only TLS with custom CA/mTLS support.
+`redmine-api` 0.11.5 (crates.io, https://github.com/taladar/redmine-api)
+scored against this project's load-bearing requirements: per-request
+credentials, typed status-code errors, a retry policy restricted to
+idempotent verbs, caller-controlled pagination caps, and rustls-only TLS
+with custom CA/mTLS support.
 
 ## Scoring
 
@@ -19,7 +18,7 @@ controlled pagination caps, and rustls-only TLS with custom CA/mTLS support.
 | rustls, no OpenSSL; custom CA + mTLS | must | Partial. Examples use `reqwest::blocking::Client::builder().use_rustls_tls()`, so rustls is reachable, but there is no crate-level API for custom CA / mTLS — that's left entirely to the caller's own `reqwest::Client` construction. |
 | Typed errors distinguishing 401/403/404/422/429 | must | **No.** `Error::HttpErrorResponse(reqwest::StatusCode)` is one untyped variant for all non-2xx statuses; 422's `{"errors": [...]}` body is not parsed into structured data. |
 | Async (`tokio`) | must | Yes — both sync and async APIs, async is described as "significantly newer". |
-| Maintained (release within ~12 months) | must | Yes — 0.11.5 published 2026-06-08, ~2 months before this ADR. |
+| Maintained (release within ~12 months) | must | Yes. |
 | Plugin endpoints (Agile/Checklists/DMSF/…) | nice | No — stock REST API resources only. |
 
 ## Decision
@@ -32,7 +31,7 @@ in-house instead.
 
 ## Consequence
 
-`redmine-client` is a new, from-scratch crate maintained by this project. This
+`redmine-client` is a from-scratch crate maintained by this project. This
 is more work up front but avoids forking or vendoring `redmine-api` to retrofit
 per-request credentials and typed errors — changes that would touch its core
 `Redmine` struct and error type, i.e. most of the crate.

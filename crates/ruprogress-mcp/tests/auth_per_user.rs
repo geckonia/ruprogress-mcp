@@ -82,7 +82,7 @@ async fn connect_with_no_headers(mcp_url: &str) -> RunningService<RoleClient, ()
 /// request, bypassing rmcp's client transport. Needed only to send the same
 /// header name more than once: `reqwest::ClientBuilder::default_headers`
 /// silently keeps just the first value for a repeated name (a `reqwest`
-/// quirk, verified independently — not an MCP or `ruprogress-mcp` behaviour),
+/// quirk — not an MCP or `ruprogress-mcp` behaviour),
 /// while two `RequestBuilder::header()` calls on one request send both.
 /// The stateless transport accepts a bare `tools/call` with no prior
 /// `initialize` (it synthesises default negotiation params per request).
@@ -344,9 +344,8 @@ async fn get_mcp_server_info_reports_legacy_per_user_auth_mode() {
 /// future change is most likely to reintroduce. This asserts on *captured*
 /// `TRACE`-level output across a success, a Redmine 401, and a rejected
 /// (duplicated) header, rather than on the absence of a source-code pattern,
-/// which would not catch a regression. (Manually verified this assertion
-/// fails if a `tracing::debug!(?parts)` is added to
-/// `auth::per_user::credential`; removed after confirming.)
+/// which would not catch a regression. This assertion fails if a
+/// `tracing::debug!(?parts)` is added to `auth::per_user::credential`.
 #[tokio::test(flavor = "current_thread")]
 async fn the_api_key_never_appears_in_captured_logs_or_error_output() {
     let capture = support::capture("trace").await;

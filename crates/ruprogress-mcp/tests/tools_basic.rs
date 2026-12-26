@@ -826,13 +826,8 @@ async fn every_tool_description_is_short_and_names_when_to_call_it() {
 /// is a material share of a client's context budget. This is
 /// a generous, not a tight, threshold on the total serialized size, so it
 /// fails loud and early if a tool's descriptions or schemas balloon rather
-/// than silently degrading context budgets. Revised upward each time new
-/// tools or wider input schemas (like `manage_redmine_wiki_page`'s
-/// six-action parameter set or `upload_file`'s/`uploads[]`'s multi-field
-/// shapes) push the observed size close to the current limit; currently
-/// 146 000 bytes for 41 tools (~143 270 observed after rmcp 3.9 started
-/// listing always-serialized optional fields in each output schema's
-/// `required`), leaving headroom for future growth at a similar per-tool rate.
+/// than silently degrading context budgets. The threshold is 146 000 bytes
+/// for 41 tools, leaving headroom for growth at a similar per-tool rate.
 #[tokio::test]
 async fn tools_list_serialized_size_stays_under_the_baseline_threshold() {
     let h = support::harness(&[]).await;
@@ -871,8 +866,6 @@ async fn tools_list_serialized_size_with_every_plugin_enabled_stays_under_a_wide
     let bytes = serde_json::to_vec(&tools.tools).expect("tools/list result should serialize");
     // `manage_product`/`manage_contact` are the two widest schemas in the
     // server; `manage_document` adds a third action-dispatched schema.
-    // Threshold raised from 160 000 to fit it —
-    // re-measure and adjust here if a future change is a real regression.
     assert!(
         bytes.len() < 176_000,
         "tools/list is {} bytes for {} tools with every implemented plugin enabled; over the \
@@ -1019,8 +1012,8 @@ async fn portable_schema_dialect_serves_no_refs_defs_or_nullable_type_arrays() {
 
 /// The flag is a flag, not a rename: the **default** dialect must still
 /// serve the rich form (at least one tool's `inputSchema` still has
-/// `$defs`), so the portable test above is proven to be testing something
-/// that the default dialect does not already satisfy.
+/// `$defs`), so the portable test above tests something the default
+/// dialect does not already satisfy.
 #[tokio::test]
 async fn default_schema_dialect_still_serves_defs() {
     let h = support::harness(&[]).await;

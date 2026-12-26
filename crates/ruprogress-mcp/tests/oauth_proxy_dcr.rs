@@ -217,7 +217,7 @@ async fn register_404s_in_oauth_and_legacy_modes() {
 /// the store-level policy `store.rs`'s unit tests exercise directly. Driving
 /// 1000 registrations through this same harness to prove the anti-eviction
 /// property itself is not possible here: `/register` sits on the strict
-/// rate-limit class (1 rps, burst 10), so that property is proven at the
+/// rate-limit class (1 rps, burst 10), so that property is covered at the
 /// store level instead.
 #[tokio::test]
 async fn a_registered_client_remains_resolvable_across_repeated_authorize_calls() {
@@ -263,9 +263,9 @@ async fn a_registered_client_remains_resolvable_across_repeated_authorize_calls(
 
 #[tokio::test]
 async fn authorize_and_token_are_mounted_and_reachable() {
-    // `/authorize` and `/token` exist as of 6c2 (the full authorization-code
-    // flow is exercised end to end in `tests/oauth_proxy_flow.rs`); this
-    // test only pins that both routes are mounted with the right method.
+    // The full authorization-code flow is exercised end to end in
+    // `tests/oauth_proxy_flow.rs`; this test only pins that both routes
+    // are mounted with the right method.
     let harness = support::http_harness(&oauth_proxy_env(&[])).await;
 
     // No query params at all is a Phase A failure (F1): a plain 400, never

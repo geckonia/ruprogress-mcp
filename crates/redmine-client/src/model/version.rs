@@ -42,8 +42,8 @@ pub(crate) struct VersionEnvelope {
 
 /// `GET /projects/{id}/versions.json`'s response shape: `{"versions": [...],
 /// "total_count": N}`. `total_count` is deliberately **not** a field here —
-/// the endpoint has no `limit`/`offset` support at all (verified against
-/// `VersionsController#index`'s `format.api` branch, which always returns
+/// the endpoint has no `limit`/`offset` support at all
+/// (`VersionsController#index`'s `format.api` branch always returns
 /// `@project.shared_versions.to_a` in full) and always equals the returned
 /// array's length, so there is nothing to reconcile it against. This is
 /// neither a [`super::Collection`] (no `offset`/`limit`) nor a

@@ -2,16 +2,14 @@
 
 ## Context
 
-The workspace originally set `rust-version = "1.88"`, the floor required
-by `rmcp` 3.x. The local toolchain available for development and verification
-is 1.97.1; no 1.88 toolchain is installed, and per the sota-rust skill's
-tooling policy, arbitrary historical MSRV toolchains are not installed
-without asking.
+`rmcp` 3.x requires `rust-version = "1.88"`. No 1.88 toolchain is installed
+for development and verification, and arbitrary historical MSRV toolchains
+are not installed without asking.
 
 ## Decision
 
-Raise the workspace MSRV floor to **1.96**, deliberately, rather than
-maintaining an unverified 1.88 claim. This is still comfortably above rmcp
+Set the workspace MSRV floor to **1.96**, deliberately, rather than
+claiming an unverified 1.88. This is still comfortably above rmcp
 3.x's 1.88 requirement, and the CI `msrv` job pins 1.96 accordingly (CI
 provisions that toolchain fresh; it does not depend on what happens to be
 installed locally).

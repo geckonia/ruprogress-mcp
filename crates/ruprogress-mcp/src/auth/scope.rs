@@ -2,9 +2,8 @@
 //! permission(s) required to call it, and the pure resolution functions
 //! `server.rs`'s hand-written `list_tools`/`call_tool` use.
 //!
-//! Derived from **this** server's own `redmine-client` call sites — every
-//! entry below was verified
-//! against the endpoint it maps to. No I/O, no async: a pure policy module
+//! Derived from **this** server's own `redmine-client` call sites. No I/O,
+//! no async: a pure policy module
 //! over `rmcp::model::JsonObject` arguments and a token's held scope set.
 
 use std::collections::BTreeSet;
@@ -32,7 +31,7 @@ pub enum ScopeRule {
     PerAction(&'static [(&'static str, &'static [&'static str])]),
     /// The token must hold **at least one** of the listed scopes, not all
     /// (T7) — for a Redmine/plugin permission check that is itself an OR of
-    /// two grants. Not used as a static `TOOL_SCOPES` entry today:
+    /// two grants. Not used as a static `TOOL_SCOPES` entry:
     /// `create_redmine_issue`/`update_redmine_issue`'s `tag_list` parameter
     /// needs this combined with an unconditional base requirement, which
     /// [`Requirement::ScopesWithAnyOf`] expresses instead — both tools
@@ -207,11 +206,11 @@ pub static TOOL_SCOPES: &[(&str, ScopeRule)] = &[
     // authorization decision.
     ("manage_product", ScopeRule::Fixed(&[])),
     ("manage_contact", ScopeRule::Fixed(&[])),
-    // DMSF plugin: unlike the three families above, its scopes were already
-    // committed in the OAuth discovery documents before this tool existed
-    // (`policy/scopes.rs`'s `view_documents`/`add_documents`/
-    // `edit_documents`, unconditionally advertised, not gated behind
-    // REDMINE_DMSF_ENABLED) — the one family P6 does not apply to.
+    // DMSF plugin: unlike the three families above, its scopes are in the
+    // OAuth discovery documents (`policy/scopes.rs`'s
+    // `view_documents`/`add_documents`/`edit_documents`, unconditionally
+    // advertised, not gated behind REDMINE_DMSF_ENABLED) — the one family
+    // P6 does not apply to.
     (
         "manage_document",
         ScopeRule::PerAction(&[

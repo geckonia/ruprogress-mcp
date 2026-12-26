@@ -116,7 +116,7 @@ mistake).
 ## Not yet implemented
 
 These are recognised names that `ruprogress-mcp` does not read yet; setting
-them today has no effect.
+them has no effect.
 
 `REDMINE_USERNAME`, `REDMINE_PASSWORD`,
 `REDMINE_SSL_CERT`, `REDMINE_SSL_CLIENT_CERT`, `FASTMCP_HOME`.

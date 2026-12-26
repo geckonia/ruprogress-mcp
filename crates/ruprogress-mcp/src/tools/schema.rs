@@ -142,7 +142,7 @@ fn inline_defs(schema: &mut Value) {
 /// Rewrite `{"type": ["T", "null"]}` (exactly two elements, one of them
 /// `"null"`) to `{"type": "T"}` throughout `schema`, dropping the portable
 /// dialect's ability to represent an explicit-null field. Any other array
-/// shape under `"type"` (there are none today) is left untouched.
+/// shape under `"type"` (there are none) is left untouched.
 fn collapse_nullable_types(schema: &mut Value) {
     match schema {
         Value::Object(map) => {
@@ -391,8 +391,8 @@ mod tests {
     #[test]
     fn strip_non_standard_formats_leaves_a_string_value_named_uint64_alone() {
         // A blind walk removes `"format"` *keys*, never touches string
-        // *values* — an enum variant literally spelled "uint64" (none exist
-        // today) must survive untouched.
+        // *values* — an enum variant literally spelled "uint64" (none
+        // exist) must survive untouched.
         let mut value = serde_json::json!({"kind": "uint64", "nested": {"format": "uint64"}});
         strip_non_standard_formats(&mut value);
         assert_eq!(value["kind"], "uint64");

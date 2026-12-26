@@ -57,8 +57,8 @@ pub(crate) struct IssueRelationEnvelope {
 }
 
 /// `GET /issues/{issue_id}/relations.json` carries **no** pagination
-/// envelope at all — not even `total_count` (verified against
-/// `issue_relations/index.api.rsb`, which has no `api_meta` call).
+/// envelope at all — not even `total_count`
+/// (`issue_relations/index.api.rsb` has no `api_meta` call).
 #[derive(Debug, Deserialize)]
 pub(crate) struct IssueRelationsEnvelope {
     relations: Vec<IssueRelation>,

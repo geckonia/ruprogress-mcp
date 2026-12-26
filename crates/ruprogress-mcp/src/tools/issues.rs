@@ -2151,8 +2151,8 @@ impl RedmineMcp {
 
         let boundary = Boundary::new();
         let rewrite = self.content_url_rewrite();
-        // `create_redmine_issue` never touches the agile plugin — see the
-        // "Verified endpoint shapes" reasoning above `IssueDetailOutput`.
+        // `create_redmine_issue` never touches the agile plugin, so the
+        // agile data is `None` (see `issue_detail_out`).
         let issue_out = issue_detail_out(
             &boundary,
             &rewrite,

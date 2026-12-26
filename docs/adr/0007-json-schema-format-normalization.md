@@ -75,12 +75,12 @@ if a future tool's author forgets to route a new struct through this module.
   per-request path.
 - A blind `"format"`-key walk would also strip a `uint64` string that
   appeared as a JSON *value* somewhere legitimate (e.g. an enum variant
-  literally named `"uint64"`). No such value exists in this server's schemas
-  today; `tools/schema.rs`'s unit tests pin the behavior — only the `format`
+  literally named `"uint64"`). No such value exists in this server's
+  schemas; `tools/schema.rs`'s unit tests pin the behavior — only the `format`
   *key* is touched, never a string value — so this stays intentional rather
   than accidental.
 
-## 2026-08 amendment: portable dialect
+## Portable dialect
 
 Google Vertex's `FunctionDeclaration.parameters` is an OpenAPI-3.0-subset
 `Schema`: a single-valued `type` enum, no `$ref`/`$defs`, and no `type`
@@ -99,7 +99,7 @@ default `strict`):
   entry — even shrinks `tools/list` slightly).
 - Collapse `{"type":["T","null"]}` (every `Option<T>` for a scalar `T`) to
   `{"type":"T"}`.
-- **Stage 2, confirmed necessary**: collapse a bare untagged `anyOf` (no
+- **Stage 2**: collapse a bare untagged `anyOf` (no
   sibling `type`) into `{"type": "string"}` when every branch is a leaf
   scalar schema. Covers `ProjectRef`/`AssignedToRef`/`UserRef`. See
   `tools::schema::collapse_scalar_any_of`.

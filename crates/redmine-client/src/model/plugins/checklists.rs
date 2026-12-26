@@ -12,8 +12,7 @@ use crate::model::{BareCollection, permissive_datetime_opt};
 
 /// One checklist item (a checkable line, or a section header when
 /// `is_section` is `true`). Every field but `id` is `#[serde(default)]`:
-/// the reference implementation has observed plugin versions that omit
-/// any of them.
+/// some plugin versions omit any of them.
 #[non_exhaustive]
 #[derive(Debug, Clone, Deserialize)]
 pub struct ChecklistItem {
@@ -88,8 +87,8 @@ pub(crate) struct ChecklistItemUpdateEnvelope<'a> {
 }
 
 /// `GET /issues/{id}/checklists.json` responds with either
-/// `{"checklists": [...]}` or a bare `[...]` array — both shapes observed
-/// by the reference implementation across plugin versions. A manual
+/// `{"checklists": [...]}` or a bare `[...]` array — both shapes occur
+/// across plugin versions. A manual
 /// `Deserialize` that peeks at the JSON node kind, same approach as
 /// [`crate::model::custom_field::CustomFieldValue`]: `#[serde(untagged)]`
 /// is banned in this crate (see that type's module doc) because its error

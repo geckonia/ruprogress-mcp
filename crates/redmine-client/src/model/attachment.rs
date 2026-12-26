@@ -2,8 +2,6 @@
 //! embedded in other resources.
 //!
 //! **`container_type`/`container_id` are deliberately not modeled.**
-//! Verified against `redmine/redmine` upstream source (both the `6.1-stable`
-//! branch and `master`, i.e. the 7.0 line) on 2026-08-07:
 //! `AttachmentsHelper#render_api_attachment_attributes` — the method behind
 //! both `GET /attachments/{id}.json` and every embedded-attachment shape —
 //! renders `id`, `filename`, `filesize`, `content_type`, `description`,

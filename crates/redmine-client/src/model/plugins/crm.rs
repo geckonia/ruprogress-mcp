@@ -106,8 +106,7 @@ pub struct ContactAddressWrite {
 }
 
 /// A `RedmineUP` CRM contact. Every field but `id` is `#[serde(default)]`:
-/// the reference implementation has observed plugin versions that omit any
-/// of them.
+/// some plugin versions omit any of them.
 #[non_exhaustive]
 #[derive(Debug, Clone, Deserialize)]
 pub struct Contact {
