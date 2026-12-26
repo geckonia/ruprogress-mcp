@@ -57,17 +57,72 @@ impl From<CliTransport> for TransportKind {
     }
 }
 
-/// `format` is read straight off the process environment by the caller
-/// (mirroring `log_level`, both of which must run before `Config::from_map`
-/// so its own startup warnings land under the installed subscriber) — see
+/// One log-filter source (`--log-level` or `RUST_LOG`), validated:
+/// `Some(spec)` only when the value carries at least one directive
+/// `EnvFilter` accepts. An empty/blank value, a separator-only value
+/// (`,` — what a templated join of two empty directive variables
+/// produces), and a value with an invalid directive are each warned
+/// about by name and treated as unset: installed as-is, the first
+/// two are an `EnvFilter` with no global level and the third is
+/// dropped directive-by-directive, all silently suppressing the
+/// startup `WARN`s this server emits — the exact failure the
+/// recognised-name warnings exist to prevent. A target-only spec
+/// (`rmcp=info`) is a valid directive and is honoured as written.
+fn usable_log_filter(
+    name: &str,
+    value: Option<&str>,
+    warnings: &mut Vec<String>,
+) -> Option<String> {
+    let value = value?;
+    if value.trim().is_empty() {
+        warnings.push(format!("{name} is set but empty; it is treated as unset"));
+        None
+    } else if value
+        .split(',')
+        .all(|directive| directive.trim().is_empty())
+    {
+        warnings.push(format!(
+            "{name} contains no log directives; it is treated as unset"
+        ));
+        None
+    } else if tracing_subscriber::EnvFilter::try_new(value).is_err() {
+        warnings.push(format!(
+            "{name} is not a valid log filter; it is treated as unset"
+        ));
+        None
+    } else {
+        Some(value.to_string())
+    }
+}
+
+/// Resolve the tracing filter from `--log-level`, falling back to
+/// `RUST_LOG`, defaulting to `info`. Both sources are validated (see
+/// [`usable_log_filter`]) even when `--log-level` wins, so an empty
+/// or invalid `RUST_LOG` is still named rather than silently
+/// shadowed. Returns the filter spec and the warnings to emit once
+/// tracing is up.
+fn resolve_log_filter(log_level: Option<&str>, rust_log: Option<&str>) -> (String, Vec<String>) {
+    let mut warnings = Vec::new();
+    let cli = usable_log_filter("--log-level", log_level, &mut warnings);
+    let env = usable_log_filter("RUST_LOG", rust_log, &mut warnings);
+    (cli.or(env).unwrap_or_else(|| "info".to_string()), warnings)
+}
+
+/// `vars` is the merged env-file/process-environment map (the same
+/// one `Config::from_map` consumes), so `RUST_LOG` and
+/// `REDMINE_MCP_LOG_FORMAT` set in an env file take effect too.
+/// Tracing must be installed before `Config::from_map` runs so its
+/// own startup warnings land under the installed subscriber — see
 /// `Config::log_format`'s doc comment.
-fn init_tracing(log_level: Option<&str>, format: ruprogress_mcp::policy::log_format::LogFormat) {
+fn init_tracing(log_level: Option<&str>, vars: &BTreeMap<String, String>) {
     use ruprogress_mcp::policy::log_format::LogFormat;
 
-    let requested = log_level.map_or_else(
-        || std::env::var("RUST_LOG").unwrap_or_else(|_| "info".to_string()),
-        std::string::ToString::to_string,
-    );
+    let format = vars
+        .get("REDMINE_MCP_LOG_FORMAT")
+        .and_then(|value| LogFormat::parse(value))
+        .unwrap_or_default();
+    let (requested, empty_warnings) =
+        resolve_log_filter(log_level, vars.get("RUST_LOG").map(String::as_str));
     let (filter, overridden_floors) = ruprogress_mcp::logging::env_filter(&requested);
     let builder = tracing_subscriber::fmt()
         .with_env_filter(filter)
@@ -76,6 +131,9 @@ fn init_tracing(log_level: Option<&str>, format: ruprogress_mcp::policy::log_for
     match format {
         LogFormat::Json => builder.json().init(),
         LogFormat::Text => builder.init(),
+    }
+    for warning in empty_warnings {
+        tracing::warn!("{warning}");
     }
     for target in overridden_floors {
         tracing::warn!(
@@ -191,8 +249,9 @@ async fn stop_sweeper(sweeper: Option<(TaskTracker, CancellationToken)>) {
 /// must stay anonymous or every request would silently ride on whichever
 /// credential happened to be built in.
 fn build_redmine_client(config: &Config) -> anyhow::Result<RedmineClient> {
-    let mut builder = RedmineClientBuilder::new(config.redmine.url.clone())
-        .danger_accept_invalid_certs(!config.redmine.ssl_verify);
+    let mut builder = config
+        .redmine
+        .apply_tls_options(RedmineClientBuilder::new(config.redmine.url.clone()))?;
     if let AuthMode::Legacy { credential } = &config.auth {
         builder = builder.credential(credential.clone());
     }
@@ -300,13 +359,8 @@ async fn main() -> anyhow::Result<()> {
     if cli.healthcheck {
         std::process::exit(i32::from(!healthcheck().await));
     }
-    let log_format = std::env::var("REDMINE_MCP_LOG_FORMAT")
-        .ok()
-        .and_then(|value| ruprogress_mcp::policy::log_format::LogFormat::parse(&value))
-        .unwrap_or_default();
-    init_tracing(cli.log_level.as_deref(), log_format);
-
     let vars = load_env_map(cli.env_file.as_deref())?;
+    init_tracing(cli.log_level.as_deref(), &vars);
     let config = Config::from_map(&vars, TransportKind::from(cli.transport))?;
 
     if cli.print_config {
@@ -331,4 +385,102 @@ async fn main() -> anyhow::Result<()> {
     };
     stop_sweeper(sweeper).await;
     result
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+mod tests {
+    use super::resolve_log_filter;
+
+    #[test]
+    fn empty_or_blank_log_filter_is_treated_as_unset_and_named() {
+        for blank in ["", "  "] {
+            let (filter, warnings) = resolve_log_filter(None, Some(blank));
+            assert_eq!(filter, "info", "{blank:?}");
+            assert_eq!(warnings.len(), 1, "{blank:?}: {warnings:?}");
+            assert!(
+                warnings
+                    .join(
+                        "
+"
+                    )
+                    .contains("RUST_LOG"),
+                "{warnings:?}"
+            );
+
+            let (filter, warnings) = resolve_log_filter(Some(blank), Some("debug"));
+            assert_eq!(filter, "debug", "{blank:?}");
+            assert!(
+                warnings
+                    .join(
+                        "
+"
+                    )
+                    .contains("--log-level"),
+                "{warnings:?}"
+            );
+
+            let (filter, warnings) = resolve_log_filter(Some(blank), Some(blank));
+            assert_eq!(filter, "info", "{blank:?}");
+            assert_eq!(warnings.len(), 2, "{blank:?}: {warnings:?}");
+        }
+        let (filter, warnings) = resolve_log_filter(Some("warn"), Some("debug"));
+        assert_eq!(filter, "warn");
+        assert_eq!(warnings, Vec::<String>::new());
+        let (filter, warnings) = resolve_log_filter(None, None);
+        assert_eq!(filter, "info");
+        assert_eq!(warnings, Vec::<String>::new());
+    }
+
+    #[test]
+    fn separator_only_or_invalid_log_filter_is_treated_as_unset_and_named() {
+        // Separator-only: no directives at all.
+        for spec in [",", " , ", ",,"] {
+            let (filter, warnings) = resolve_log_filter(None, Some(spec));
+            assert_eq!(filter, "info", "{spec:?}");
+            assert_eq!(warnings.len(), 1, "{spec:?}: {warnings:?}");
+            assert!(warnings[0].contains("RUST_LOG"), "{warnings:?}");
+            assert!(warnings[0].contains("no log directives"), "{warnings:?}");
+
+            let (filter, warnings) = resolve_log_filter(Some(spec), Some("debug"));
+            assert_eq!(filter, "debug", "{spec:?}");
+            assert!(warnings[0].contains("--log-level"), "{warnings:?}");
+        }
+        // Invalid directive anywhere in the spec: the whole value is
+        // treated as unset, not installed minus the bad directive.
+        for spec in ["foo=bar", "debug,foo=bar", "==", "=info"] {
+            let (filter, warnings) = resolve_log_filter(None, Some(spec));
+            assert_eq!(filter, "info", "{spec:?}");
+            assert_eq!(warnings.len(), 1, "{spec:?}: {warnings:?}");
+            assert!(warnings[0].contains("RUST_LOG"), "{warnings:?}");
+            assert!(
+                warnings[0].contains("not a valid log filter"),
+                "{warnings:?}"
+            );
+        }
+        // Valid shapes stay honoured as written, including a
+        // trailing separator and a target-only directive.
+        for spec in ["info,", ",info", "rmcp=info", "off"] {
+            let (filter, warnings) = resolve_log_filter(None, Some(spec));
+            assert_eq!(filter, spec, "{spec:?}");
+            assert_eq!(warnings, Vec::<String>::new(), "{spec:?}");
+        }
+    }
+
+    #[test]
+    fn shadowed_empty_or_invalid_rust_log_is_still_named() {
+        // A valid --log-level wins, but an empty/invalid RUST_LOG is
+        // still warned about by name instead of silently shadowed.
+        for (rust_log, needle) in [
+            ("", "RUST_LOG is set but empty"),
+            ("  ", "RUST_LOG is set but empty"),
+            (",", "RUST_LOG contains no log directives"),
+            ("foo=bar", "RUST_LOG is not a valid log filter"),
+        ] {
+            let (filter, warnings) = resolve_log_filter(Some("info"), Some(rust_log));
+            assert_eq!(filter, "info", "{rust_log:?}");
+            assert_eq!(warnings.len(), 1, "{rust_log:?}: {warnings:?}");
+            assert!(warnings[0].contains(needle), "{warnings:?}");
+        }
+    }
 }

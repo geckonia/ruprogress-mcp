@@ -1,7 +1,19 @@
 # Configuration
 
-Only the variables `ruprogress-mcp` currently reads are validated; the rest
-are recorded here for later and are currently ignored.
+Every recognised variable is either read or named in a startup `WARN` as
+unused — a recognised name is never silently accepted with no effect. That
+covers names gated on the auth mode (for example the `oauth-proxy`-only
+upstream client in `oauth` mode, or the introspection credential in `legacy`
+mode), on the transport (the HTTP-transport variables below on `stdio`), and
+on a boolean switch that is off (rate-limit parameters with
+`REDMINE_MCP_RATE_LIMIT_ENABLED=false`, `CLEANUP_INTERVAL_MINUTES` with
+`AUTO_CLEANUP_ENABLED=false`, the write-tool names under
+`REDMINE_MCP_READ_ONLY=true`, custom-field defaults with autofill off).
+A recognised name set to an empty value is treated as unset and also logs a
+startup `WARN` naming it, rather than silently taking its default; that
+warning is emitted before config parsing, so the name is still reported when
+the boot then refuses (for example an empty `REDMINE_AUTH_MODE` defaulting
+to `legacy` with no legacy credential configured).
 
 Config is loaded via `Config::from_map`, a pure function over an injected
 `BTreeMap<String, String>` — never the ambient environment directly (see ADR
@@ -13,28 +25,34 @@ real process environment.
 
 | Variable | Required | Default | Notes |
 |---|---|---|---|
-| `REDMINE_URL` | yes | — | Must be `http`/`https` with a valid hostname (or IP literal) and a non-zero port, and must not contain userinfo, a query string, or a fragment (credentials belong in `REDMINE_API_KEY`, not the URL; the value is emitted to discovery clients). |
-| `REDMINE_AUTH_MODE` | no | `legacy` | One of `legacy`, `legacy-per-user`, `oauth`, `oauth-proxy`. Any other value is `Invalid`. |
-| `REDMINE_API_KEY` | yes, in `legacy` mode | — | The API key sent as `X-Redmine-API-Key`. Mutually exclusive with `REDMINE_API_KEY_FILE`. |
+| `REDMINE_URL` | yes | — | Must be `http`/`https` with a valid hostname (or IP literal) and a non-zero port, and must not contain userinfo, a query string, or a fragment (credentials belong in `REDMINE_API_KEY`, not the URL; the value is emitted to discovery clients). An `http` URL logs a startup `WARN` in every auth mode: whichever credential the mode sends to Redmine (legacy key/password, per-user keys, introspection/upstream secrets and bearer tokens) goes unencrypted. |
+| `REDMINE_AUTH_MODE` | no | `legacy` | One of `legacy`, `legacy-per-user`, `oauth`, `oauth-proxy`. Any other value is `Invalid`. An empty value is treated as unset (`legacy`) and logs a startup `WARN` naming it, including when the legacy parse then refuses. |
+| `REDMINE_API_KEY` | yes, in `legacy` mode (alternative) | — | The API key sent as `X-Redmine-API-Key`. Mutually exclusive with `REDMINE_API_KEY_FILE` and with `REDMINE_USERNAME`/`REDMINE_PASSWORD`. Setting it outside `legacy` mode logs a startup `WARN` naming it as unused. An empty secret file is `Invalid`, not an empty credential. |
 | `REDMINE_API_KEY_FILE` | yes, in `legacy` mode (alternative) | — | Path to a file containing the key (Docker/K8s secret mount). Exactly one trailing newline is trimmed. Setting both this and `REDMINE_API_KEY` is a `Conflict`. |
-| `REDMINE_PER_USER_TRUST_PROXY` | yes, in `legacy-per-user` mode | — | Must be exactly `true`. Absent/false refuses to start (`Missing`) — this is the operator's explicit attestation that a TLS-terminating proxy sits in front and does not forward client `X-Forwarded-Proto`. `legacy-per-user` is additionally rejected outright on the `stdio` transport (`Conflict`): there is no per-request header to carry a credential over stdio. Startup logs a `WARN` naming this assumption every time the mode is enabled. See `docs/legacy-per-user-auth.md`. |
-| `REDMINE_PER_USER_AUDIT_IDENTITY` | no | `false` | In `legacy-per-user` mode, logs one line per tool call naming a per-process, non-reversible fingerprint of the inbound `X-Redmine-API-Key` (never the key or a resolved Redmine identity) — see `docs/legacy-per-user-auth.md`. |
-| `REDMINE_MCP_BASE_URL` | yes, in `oauth` mode | — | This server's own public base URL, embedded in the `WWW-Authenticate` challenge and OAuth discovery documents. Must be absolute `http`/`https` with a valid hostname (or IP literal), a non-zero port, and no userinfo, query, or fragment. `http` on a non-loopback host logs a `WARN` rather than erroring. |
-| `REDMINE_INTROSPECT_CLIENT_ID` | yes, in `oauth` mode | — | The confidential OAuth client id used to authenticate RFC 7662 introspection requests to Redmine's Doorkeeper. |
-| `REDMINE_INTROSPECT_CLIENT_SECRET` | yes, in `oauth` mode | — | Mutually exclusive with `REDMINE_INTROSPECT_CLIENT_SECRET_FILE`. |
-| `REDMINE_INTROSPECT_CLIENT_SECRET_FILE` | yes, in `oauth` mode (alternative) | — | Path to a file containing the secret (Docker/K8s secret mount). Setting both this and `REDMINE_INTROSPECT_CLIENT_SECRET` is a `Conflict`. |
-| `REDMINE_OAUTH_TOKEN_CACHE_TTL_SECONDS` | no | `60` | 0–3600. How long a positive introspection result is cached, further capped by the token's own `exp`. `0` disables caching entirely. See `docs/oauth-setup.md`. |
+| `REDMINE_USERNAME` | yes, in `legacy` mode (alternative) | — | With `REDMINE_PASSWORD`, the credential sent as HTTP Basic auth instead of an API key. One of the pair without the other is `Missing`; both the pair and an API key is a `Conflict` (exactly one credential source). A colon or control character in the username is `Invalid`. Setting either outside `legacy` mode logs a startup `WARN` naming them as unused. |
+| `REDMINE_PASSWORD` | yes, in `legacy` mode (alternative) | — | The Basic-auth password for `REDMINE_USERNAME`. Mutually exclusive with `REDMINE_PASSWORD_FILE`. Never logged or printed. |
+| `REDMINE_PASSWORD_FILE` | yes, in `legacy` mode (alternative) | — | Path to a file containing the password (Docker/K8s secret mount). Exactly one trailing newline is trimmed. Setting both this and `REDMINE_PASSWORD` is a `Conflict`. An empty secret file is `Invalid`, not an empty credential. |
+| `REDMINE_PER_USER_TRUST_PROXY` | yes, in `legacy-per-user` mode | — | Must be exactly `true`. Absent/false refuses to start (`Missing`) — this is the operator's explicit attestation that a TLS-terminating proxy sits in front and does not forward client `X-Forwarded-Proto`. `legacy-per-user` is additionally rejected outright on the `stdio` transport (`Conflict`): there is no per-request header to carry a credential over stdio. Startup logs a `WARN` naming this assumption every time the mode is enabled. Setting it outside `legacy-per-user` mode logs a startup `WARN` naming it as unused. See `docs/legacy-per-user-auth.md`. |
+| `REDMINE_PER_USER_AUDIT_IDENTITY` | no, `legacy-per-user` mode only | `false` | In `legacy-per-user` mode, logs one line per tool call naming a per-process, non-reversible fingerprint of the inbound `X-Redmine-API-Key` (never the key or a resolved Redmine identity) — see `docs/legacy-per-user-auth.md`. |
+| `REDMINE_MCP_BASE_URL` | yes, in `oauth`/`oauth-proxy` modes | — | This server's own public base URL, embedded in the `WWW-Authenticate` challenge and OAuth discovery documents. Must be absolute `http`/`https` with a valid hostname (or IP literal), a non-zero port, and no userinfo, query, or fragment. `http` on a non-loopback host logs a `WARN` rather than erroring. Setting it (or the other `oauth`/`oauth-proxy` variables in this table) in `legacy`/`legacy-per-user` mode logs a startup `WARN` naming it as unused. |
+| `REDMINE_INTROSPECT_CLIENT_ID` | yes, in `oauth`/`oauth-proxy` modes | — | The confidential OAuth client id used to authenticate RFC 7662 introspection requests to Redmine's Doorkeeper. |
+| `REDMINE_INTROSPECT_CLIENT_SECRET` | yes, in `oauth`/`oauth-proxy` modes | — | Mutually exclusive with `REDMINE_INTROSPECT_CLIENT_SECRET_FILE`. An empty secret file is `Invalid`, not an empty credential. |
+| `REDMINE_INTROSPECT_CLIENT_SECRET_FILE` | yes, in `oauth`/`oauth-proxy` modes (alternative) | — | Path to a file containing the secret (Docker/K8s secret mount). Setting both this and `REDMINE_INTROSPECT_CLIENT_SECRET` is a `Conflict`. |
+| `REDMINE_OAUTH_TOKEN_CACHE_TTL_SECONDS` | no, `oauth`/`oauth-proxy` modes only | `60` | 0–3600. How long a positive introspection result is cached, further capped by the token's own `exp`. `0` disables caching entirely. See `docs/oauth-setup.md`. |
 | `REDMINE_OAUTH_DISCOVERY_AS` | no, `oauth`/`oauth-proxy` modes only | `redmine` (`oauth`), forced `self` (`oauth-proxy`) | `redmine` or `self`. In `oauth` mode, `self` serves the RFC 8414 authorization-server document at the root well-known path with `issuer = REDMINE_MCP_BASE_URL` (and 404s the suffixed path) instead of the default — see `docs/oauth-setup.md`. In `oauth-proxy` mode this server always advertises itself as the authorization server regardless of this variable; explicitly setting `redmine` there is a startup `Conflict`. |
-| `REDMINE_MCP_SCOPES` | no, `oauth` mode only | the full advertised set | Whitespace-separated subset of the scopes this server advertises in its OAuth discovery documents. Every entry must already be advertised in the current mode (respecting `REDMINE_MCP_READ_ONLY`/agile/tags gating); an out-of-set entry refuses to boot, listing the accepted set. Narrows advertisement; enforcement is `REDMINE_OAUTH_SCOPE_ENFORCEMENT` below. |
+| `REDMINE_MCP_SCOPES` | no, `oauth`/`oauth-proxy` modes only | the full advertised set | Whitespace-separated subset of the scopes this server advertises in its OAuth discovery documents (both `oauth` and `oauth-proxy` parse and validate it). Every entry must already be advertised in the current mode (respecting `REDMINE_MCP_READ_ONLY`/agile/tags gating); an out-of-set entry refuses to boot, listing the accepted set. An empty or blank value leaves the full set in place and logs a startup `WARN` naming it. Narrows advertisement; enforcement is `REDMINE_OAUTH_SCOPE_ENFORCEMENT` below (with enforcement `off` the narrowed set is still advertised). |
 | `REDMINE_OAUTH_SCOPE_ENFORCEMENT` | no, `oauth`/`oauth-proxy` modes only | `on` | `on` or `off`. `off` disables both `tools/list` filtering and `tools/call` scope denial, restoring unfiltered behaviour, and logs a startup `WARN` — intended only for tokens minted before the OAuth application advertised scopes. See `docs/oauth-setup.md`. |
-| `REDMINE_OAUTH_CLIENT_ID` | no, `oauth-proxy` mode only | `REDMINE_INTROSPECT_CLIENT_ID` | The upstream OAuth application `oauth-proxy` mode will run its own authorization-code flow against Redmine with. Setting this without `REDMINE_OAUTH_CLIENT_SECRET` (or vice versa) is a `Conflict`. |
-| `REDMINE_OAUTH_CLIENT_SECRET` | no, `oauth-proxy` mode only | `REDMINE_INTROSPECT_CLIENT_SECRET` | Mutually exclusive with `REDMINE_OAUTH_CLIENT_SECRET_FILE`. |
+| `REDMINE_OAUTH_CLIENT_ID` | no, `oauth-proxy` mode only | `REDMINE_INTROSPECT_CLIENT_ID` | The upstream OAuth application `oauth-proxy` mode will run its own authorization-code flow against Redmine with. Setting this without `REDMINE_OAUTH_CLIENT_SECRET` (or vice versa) is a `Conflict`. Setting either (or `REDMINE_MCP_ALLOWED_CLIENT_REDIRECT_URIS`) outside `oauth-proxy` mode logs a startup `WARN` naming it as unused. |
+| `REDMINE_OAUTH_CLIENT_SECRET` | no, `oauth-proxy` mode only | `REDMINE_INTROSPECT_CLIENT_SECRET` | Mutually exclusive with `REDMINE_OAUTH_CLIENT_SECRET_FILE`. An empty secret file is `Invalid`, not an empty credential. |
 | `REDMINE_OAUTH_CLIENT_SECRET_FILE` | no, `oauth-proxy` mode only (alternative) | — | Path to a file containing the secret. Setting both this and `REDMINE_OAUTH_CLIENT_SECRET` is a `Conflict`. |
 | `REDMINE_MCP_ALLOWED_CLIENT_REDIRECT_URIS` | no, `oauth-proxy` mode only | loopback only | Comma/whitespace-separated `scheme://host[:port]/path*` patterns a DCR-registered client's `redirect_uris` are checked against (a single leading `*.` host label is the only wildcard form; the host must be a valid hostname or IP literal and an explicit port must be non-zero — `:*` is the any-port form), or the literal `*` for no restriction beyond `http`/`https`-only, no userinfo, no fragment, and `http` restricted to loopback hosts (logs a startup `WARN`). Default: `http://localhost:*` and `http://127.0.0.1:*`. See `docs/oauth-setup.md`. |
-| `REDMINE_MCP_JWT_SIGNING_KEY`/`_FILE` | no | — | Accepted in `oauth-proxy` mode for compatibility with the reference server's config surface, but unused: proxy tokens here are opaque server-side handles (never signed JWTs), so setting either logs a startup `WARN` naming it as ignored. Outside `oauth-proxy` mode it is still recognised-but-unread (see "Not yet implemented"). |
+| `REDMINE_MCP_JWT_SIGNING_KEY`/`_FILE` | no | — | Accepted for compatibility with the reference server's config surface, but unused: proxy tokens here are opaque server-side handles (never signed JWTs), so setting either logs a startup `WARN` naming it as ignored. The `WARN` fires in every mode, not only `oauth-proxy`. |
 | `REDMINE_VERSION` | no | — | Your Redmine's `MAJOR.MINOR.PATCH`, for example `7.0.3`. **Declared, not detected:** Redmine exposes its version nowhere over REST, so this server cannot check it and trusts the value. When set below the minimum safe patch level of its series (6.0.12 / 6.1.6 / 7.0.3), startup logs one `WARN` and `get_mcp_server_info` reports `redmine_version_advisory`. A malformed value is `Invalid`. Update it when you upgrade Redmine. See [Minimum safe Redmine patch levels](troubleshooting.md#minimum-safe-redmine-patch-levels). |
-| `REDMINE_SSL_VERIFY` | no | `true` | `false` is accepted but logs a `WARN` — never silently downgrades without a trace. |
-| `REDMINE_MCP_READ_ONLY` | no | `false` | Removes every tool in `readonly::write_tools::ALL` from the router (hides from `tools/list` **and** rejects `tools/call`). |
+| `REDMINE_SSL_VERIFY` | no | `true` | `false` is accepted but logs a `WARN` — never silently downgrades without a trace. With an `http` `REDMINE_URL` there is no TLS handshake, so setting it at all logs a `WARN` naming it as having no effect. |
+| `REDMINE_SSL_CERT` | no | — | Path to a PEM CA certificate bundle, merged with the platform trust store for connections to `REDMINE_URL` (every auth mode). Read and validated at startup: a missing file, a file over 1 MiB, or a file with no parseable certificate, or one containing a private key (any `… PRIVATE KEY` PEM label, including `ENCRYPTED PRIVATE KEY`), refuses to start (`Invalid`), including under `--print-config`. With `REDMINE_SSL_VERIFY=false`, or an `http` `REDMINE_URL`, it cannot take effect and startup logs a `WARN` saying so. |
+| `REDMINE_SSL_CLIENT_CERT` | no | — | Path to a PEM file holding a client certificate and its private key, presented for mTLS to `REDMINE_URL` (every auth mode). Read and validated at startup like `REDMINE_SSL_CERT`; the file must hold exactly one certificate and exactly one private key, and the pair must match — a certificate without its key, a second certificate or key, or a mismatched pair is `Invalid` naming this variable, including under `--print-config`. The key material never appears in `--print-config`, `get_mcp_server_info`, or any log line — `--print-config` reports only `ssl_client_cert_configured`. With an `http` `REDMINE_URL` there is no TLS handshake to present it in, and startup logs a `WARN` saying so. |
+| `FASTMCP_HOME` | no | — | Accepted for compatibility with the reference server's config surface, but unused: this server keeps no state directory and `oauth-proxy` registrations and tokens are in-memory only. Setting it logs a startup `WARN` naming it as ignored. |
+| `REDMINE_MCP_READ_ONLY` | no | `false` | Removes every tool in `readonly::write_tools::ALL` from the router (hides from `tools/list` **and** rejects `tools/call`). Names only those tools read (`REDMINE_MCP_UPLOAD_FILE_ROOTS`, `REDMINE_AUTOFILL_REQUIRED_CUSTOM_FIELDS`, `REDMINE_REQUIRED_CUSTOM_FIELD_DEFAULTS`) log a startup `WARN` as unused while it is on. |
 | `REDMINE_MCP_MAX_RESPONSE_ITEMS` | no | `200` | Caps the item count in any list-shaped tool response. A positive integer; `0` is `Invalid`. A truncated response reports it via `pagination.truncated` and a hint rather than a silent cut. |
 | `REDMINE_MCP_MAX_RESPONSE_BYTES` | no | `262144` (256 KiB) | Caps the serialized byte size of any tool response, applied together with the item cap above. A positive integer; `0` is `Invalid`. |
 | `REDMINE_MCP_SCHEMA_DIALECT` | no | `strict` | One of `strict`, `portable`. `portable` inlines every `inputSchema`'s `$ref`/`$defs` and collapses `{"type":["T","null"]}` to `{"type":"T"}`, for clients (Google Vertex/Gemini) whose function-calling schema validator rejects the rich JSON Schema 2020-12 form. `outputSchema` is unaffected either way — see ADR 0007. |
@@ -49,25 +67,26 @@ real process environment.
 
 ### HTTP transport (`--transport http` only)
 
-Ignored entirely on `--transport stdio`.
+Setting any of these on `--transport stdio` logs a startup `WARN` naming it
+as unused.
 
 | Variable | Required | Default | Notes |
 |---|---|---|---|
 | `SERVER_HOST` | no | `127.0.0.1` | Must be an **IP literal** (`127.0.0.1`, `::1`, `0.0.0.0`); hostnames are rejected so the bound interface never depends on DNS. A non-loopback value requires a Host policy — see "Exposing the server on a network". |
 | `SERVER_PORT` | no | `8000` | 1–65535. `0` is rejected: the server would bind a port no client could be told about. |
-| `PUBLIC_HOST` | yes, for a non-loopback `SERVER_HOST` | — | The hostname clients use to reach this server, as a bare valid hostname/IP literal or `host:port` (non-zero port) without embedded credentials, path, query, or fragment (all rejected). Added to the `Host` allowlist; a port-less entry matches the host on **any** port, a `host:port` entry (or `PUBLIC_PORT`) pins that port. |
-| `PUBLIC_PORT` | no | — | Pins the `PUBLIC_HOST` entry to one port (`host:port` instead of bare `host`). Setting it alone is a `Conflict`. |
-| `REDMINE_MCP_ALLOW_UNAUTHENTICATED_NETWORK` | yes, for a non-loopback `SERVER_HOST` in `legacy` auth mode | — | Must be exactly `true`. Absent/false refuses to start (`Missing`) — the operator's explicit attestation that a single shared Redmine API key on a non-loopback bind is acceptable. See "Exposing the server on a network". |
+| `PUBLIC_HOST` | yes, for a non-loopback `SERVER_HOST` | — | The hostname clients use to reach this server, as a bare valid hostname/IP literal or `host:port` (non-zero port) without embedded credentials, path, query, or fragment (all rejected). Added to the derived `Host` allowlist; a port-less entry matches the host on **any** port, a `host:port` entry (or `PUBLIC_PORT`) pins that port. With `REDMINE_MCP_ALLOWED_HOSTS` set explicitly it does not join the allowlist, but still feeds the `public_base` origin below. |
+| `PUBLIC_PORT` | no | — | Pins the `PUBLIC_HOST` entry to one port (`host:port` instead of bare `host`) in the derived `Host` allowlist, and feeds the `public_base` origin (`{PUBLIC_SCHEME}://{PUBLIC_HOST}:{PUBLIC_PORT}`) regardless of the allowlist source — so with `PUBLIC_HOST` set it takes effect even when `REDMINE_MCP_ALLOWED_HOSTS` is explicit. Without `PUBLIC_HOST` it qualifies nothing: a `Conflict` when the Host allowlist is derived, and a startup `WARN` naming it as unused when `REDMINE_MCP_ALLOWED_HOSTS` is set explicitly. |
+| `REDMINE_MCP_ALLOW_UNAUTHENTICATED_NETWORK` | yes, for a non-loopback `SERVER_HOST` in `legacy` auth mode | — | Must be exactly `true`. Absent/false refuses to start (`Missing`) — the operator's explicit attestation that a single shared Redmine API key on a non-loopback bind is acceptable. Setting it anywhere it cannot take effect (another auth mode, a loopback bind, `stdio`) logs a startup `WARN` naming it as unused. See "Exposing the server on a network". |
 | `FASTMCP_STREAMABLE_HTTP_PATH` | no | `/mcp` | Absolute path with at least one non-empty segment (a single trailing slash is allowed), using only unreserved/sub-delim path characters (including `:` and `@`) and valid percent-encoding; dot segments (raw or percent-encoded), `..`, `?`, `#`, `{`, `}`, `*`, backslash, quotes, whitespace, and control/non-ASCII characters are rejected. |
-| `REDMINE_MCP_ALLOWED_HOSTS` | no | derived | Comma-separated `host` or `host:port` with a valid hostname/IP literal and a non-zero port, without embedded credentials (userinfo is rejected). **Replaces** the derived list entirely. `*` disables `Host` validation and logs a `WARN`; it is only accepted as the sole value. A port-less entry matches any port. |
+| `REDMINE_MCP_ALLOWED_HOSTS` | no | derived | Comma-separated `host` or `host:port` with a valid hostname/IP literal and a non-zero port, without embedded credentials (userinfo is rejected). **Replaces** the derived list entirely (the `public_base` origin is still derived from `PUBLIC_HOST`/`PUBLIC_PORT`/`PUBLIC_SCHEME` — see below). `*` disables `Host` validation and logs a `WARN`; it is only accepted as the sole value. A port-less entry matches any port. |
 | `REDMINE_MCP_ALLOWED_ORIGINS` | no | `[]` (Origin validation off) | Comma-separated bare origins, each an `http`/`https` scheme plus a valid hostname/IP literal and an optional non-zero port (`https://app.example.com`), with no embedded credentials, path, query, or fragment; entries are stored canonicalised. `*` and `null` are rejected. When non-empty this also enables an exact-match CORS layer; when empty no CORS headers are sent at all. |
 | `REDMINE_MCP_MAX_REQUEST_BODY_BYTES` | no | `4194304` (4 MiB) | 1 KiB – 68 MiB. Enforced while streaming the body, so `Content-Length` cannot be lied about; oversized payloads get `413`. Also bounds the inline `content_base64` size: `get_mcp_server_info` reports it as `max_inline_upload_bytes` (about 2.25 MiB at the default, the full 50 MiB at the maximum). Each in-flight request can buffer up to this many bytes. |
 | `HEALTH_INTROSPECTION_TTL_SECONDS` | no | `30` | 0–3600. How long a `/readyz` Redmine probe stays cached. `0` disables caching. |
-| `PUBLIC_SCHEME` | no | `https` if `PUBLIC_PORT` is `443`, else `http` | `http` or `https`. Feeds the origin used to build `/files/{uuid}` attachment URLs (`public_base`); has no effect on the `Host` allowlist. |
-| `REDMINE_MCP_RATE_LIMIT_ENABLED` | no | `true` | `false` constructs no limiter: no request is ever rejected for rate. |
+| `PUBLIC_SCHEME` | no | `https` if `PUBLIC_PORT` is `443`, else `http` | `http` or `https`. Feeds the origin used to build `/files/{uuid}` attachment URLs (`public_base`); has no effect on the `Host` allowlist. Without `PUBLIC_HOST` it qualifies nothing and logs a startup `WARN` naming it as unused. |
+| `REDMINE_MCP_RATE_LIMIT_ENABLED` | no | `true` | `false` constructs no limiter: no request is ever rejected for rate, and any rate-limit parameter below that is also set logs a startup `WARN` naming it as unused. |
 | `REDMINE_MCP_RATE_LIMIT_RPS` | no | `10` | The **standard** class's refill rate (`/mcp`, `/files/{uuid}`). Must be > 0. |
 | `REDMINE_MCP_RATE_LIMIT_BURST` | no | `40` | The standard class's bucket capacity. Must be >= `REDMINE_MCP_RATE_LIMIT_RPS`. |
-| `REDMINE_MCP_RATE_LIMIT_AUTH_RPS` | no | `1` | The **strict** class's refill rate (`/register`, `/authorize`, `/auth/callback`, `/token`, `/revoke` — `oauth-proxy` mode only). Must be > 0. |
+| `REDMINE_MCP_RATE_LIMIT_AUTH_RPS` | no | `1` | The **strict** class's refill rate (`/register`, `/authorize`, `/auth/callback`, `/token`, `/revoke` — `oauth-proxy` mode only; setting it or `REDMINE_MCP_RATE_LIMIT_AUTH_BURST` in another mode logs a startup `WARN` naming it as unused). Must be > 0. |
 | `REDMINE_MCP_RATE_LIMIT_AUTH_BURST` | no | `10` | The strict class's bucket capacity. Must be >= `REDMINE_MCP_RATE_LIMIT_AUTH_RPS`. |
 | `REDMINE_MCP_RATE_LIMIT_MAX_KEYS` | no | `10000` | Hard cap on each class's bucket map. At capacity, a new key evicts the least-recently-touched entry rather than being refused. The map is sharded (up to 16 shards) to bound lock contention, and the cap is enforced per shard, so effective total capacity under a skewed key distribution can be slightly below this value. |
 
@@ -113,18 +132,6 @@ expected shape instead (e.g. "must be a valid http(s) URL without userinfo",
 not the rejected URL string when it might contain credentials pasted in by
 mistake).
 
-## Not yet implemented
-
-These are recognised names that `ruprogress-mcp` does not read yet; setting
-them has no effect.
-
-`REDMINE_USERNAME`, `REDMINE_PASSWORD`,
-`REDMINE_SSL_CERT`, `REDMINE_SSL_CLIENT_CERT`, `FASTMCP_HOME`.
-
-(`REDMINE_MCP_JWT_SIGNING_KEY`(`_FILE`), `REDMINE_MCP_ALLOWED_CLIENT_REDIRECT_URIS`,
-and `REDMINE_OAUTH_CLIENT_ID`/`REDMINE_OAUTH_CLIENT_SECRET`(`_FILE`) moved to
-the main table above once `oauth-proxy` mode existed to read them.)
-
 The 8 attachment-related variables are validated and read (see "Attachment
 store" below). `get_redmine_attachment`
 reads `ATTACHMENTS_DIR`, `ATTACHMENT_MAX_DOWNLOAD_BYTES`,
@@ -151,7 +158,7 @@ transport) or an absolute `file_path` (stdio transport).
 | `ATTACHMENT_MAX_DOWNLOAD_BYTES` | no | `209715200` (200 MiB) | Positive integer. The per-file cap. |
 | `ATTACHMENT_STORE_MAX_BYTES` | no | `2147483648` (2 GiB) | Positive integer. The whole-store cap. Must be `>=` `ATTACHMENT_MAX_DOWNLOAD_BYTES`, or a startup `Conflict` — a smaller store cap would mean no single download could ever fit. Counts bytes reserved for in-flight downloads as well as committed ones, so a burst of concurrent downloads that would together exceed this cap now gets `STORE_FULL` on the excess requests instead of overshooting it. |
 | `AUTO_CLEANUP_ENABLED` | no | `true` | Whether the background sweeper task runs at all. |
-| `CLEANUP_INTERVAL_MINUTES` | no | `15` | Positive integer. How often the sweeper runs. |
+| `CLEANUP_INTERVAL_MINUTES` | no | `15` | Positive integer. How often the sweeper runs. With `AUTO_CLEANUP_ENABLED=false` it has no effect and logs a startup `WARN` naming it as unused (`ATTACHMENT_EXPIRES_MINUTES` still applies on lookup). |
 | `ATTACHMENT_EXPIRES_MINUTES` | no | `60` | Positive integer. How long a stored file stays fetchable. Checked on every lookup (not just by the interval sweeper), so an expired file is refused immediately rather than up to `CLEANUP_INTERVAL_MINUTES` late. |
 | `REDMINE_MCP_UPLOAD_FILE_ROOTS` | no | `[]` | Comma-separated **absolute** directory paths `upload_file`'s `file_path` source may read from, in addition to `ATTACHMENTS_DIR` itself (always allowed). Empty means only `ATTACHMENTS_DIR` is allowed. |
 | `REDMINE_MCP_EXPOSE_ADMIN_TOOLS` | no | `false` | Registers `cleanup_attachment_files` when `true`; otherwise the tool does not appear in `tools/list` at all. |
@@ -332,7 +339,14 @@ request tracing.
 `--log-level` (falling back to `RUST_LOG`, defaulting to `info`) is a
 standard [`tracing_subscriber::EnvFilter`][envfilter] directive string,
 written to stderr — stdout is reserved for the JSON-RPC stream on the
-`stdio` transport.
+`stdio` transport. Both are read from the merged env-file/process
+environment, so an env-file `RUST_LOG` (and `REDMINE_MCP_LOG_FORMAT`)
+takes effect. An empty, blank, separator-only (`,`), or invalid
+`--log-level`/`RUST_LOG` is treated as unset — falling back to the
+other source, then to `info` — and logs a startup `WARN` naming it,
+including an empty `RUST_LOG` shadowed by a valid `--log-level`,
+rather than installing a filter with no global level that would
+suppress every startup warning.
 
 [envfilter]: https://docs.rs/tracing-subscriber/latest/tracing_subscriber/filter/struct.EnvFilter.html
 

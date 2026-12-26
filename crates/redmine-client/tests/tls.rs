@@ -104,3 +104,13 @@ async fn well_formed_client_identity_is_accepted() {
         .build();
     assert!(client.is_ok());
 }
+
+#[tokio::test]
+async fn root_certificate_bundle_is_accepted() {
+    let bundle = format!("{CA_PEM}{CA_PEM}");
+    let client = RedmineClientBuilder::new("https://example.com/".parse().unwrap())
+        .add_root_certificate_pem(bundle.as_bytes())
+        .expect("a multi-certificate PEM bundle must be accepted")
+        .build();
+    assert!(client.is_ok());
+}

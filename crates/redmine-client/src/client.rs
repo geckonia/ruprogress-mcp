@@ -260,16 +260,7 @@ impl RedmineClientBuilder {
         }
 
         if !self.root_cert_pems.is_empty() {
-            let certs = self
-                .root_cert_pems
-                .iter()
-                .map(|pem| {
-                    reqwest::Certificate::from_pem(pem).map_err(|e| Error::Config {
-                        reason: format!("invalid root certificate PEM: {e}"),
-                    })
-                })
-                .collect::<crate::Result<Vec<_>>>()?;
-            http = http.tls_certs_merge(certs);
+            http = http.tls_certs_merge(parse_root_certificates(&self.root_cert_pems)?);
         }
 
         if let Some(pem) = &self.identity_pem {
@@ -294,6 +285,26 @@ impl RedmineClientBuilder {
             }),
         })
     }
+}
+
+/// Parse every certificate in every PEM bundle. `from_pem` would keep
+/// only the first certificate of a bundle and silently drop the rest,
+/// so a multi-CA `REDMINE_SSL_CERT` file must go through the bundle
+/// parser here exactly as it does in `add_root_certificate_pem`.
+fn parse_root_certificates(pems: &[Vec<u8>]) -> crate::Result<Vec<reqwest::Certificate>> {
+    let mut certs = Vec::new();
+    for pem in pems {
+        let bundle = reqwest::Certificate::from_pem_bundle(pem).map_err(|e| Error::Config {
+            reason: format!("invalid root certificate PEM: {e}"),
+        })?;
+        if bundle.is_empty() {
+            return Err(Error::Config {
+                reason: "no certificates found in the provided PEM data".to_string(),
+            });
+        }
+        certs.extend(bundle);
+    }
+    Ok(certs)
 }
 
 #[derive(Debug)]
@@ -2519,6 +2530,67 @@ mod tests {
             .credential(Credential::ApiKey(SecretString::from("k")))
             .build()
             .expect("client should build")
+    }
+
+    #[test]
+    fn root_certificate_bundle_keeps_every_certificate() {
+        const CA_PEM: &str = include_str!("../tests/certs/ca.pem");
+        let bundle = format!("{CA_PEM}{CA_PEM}");
+        let certs = parse_root_certificates(&[bundle.into_bytes()])
+            .expect("a two-certificate bundle should parse");
+        assert_eq!(certs.len(), 2);
+    }
+
+    #[test]
+    fn client_message_literals_have_no_space_runs() {
+        // Same guard as ruprogress-mcp's operator-message scan: a
+        // line-continuation indent left inside a plain literal
+        // renders as a run of spaces in the operator-facing error
+        // (e.g. the root-certificate PEM errors). Scan every
+        // production string literal in this file: rendered content
+        // (continuations and escapes resolved) must not contain a
+        // double space.
+        let source = include_str!("client.rs");
+        let production = source
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production part");
+        let mut chars = production.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '/' && chars.peek() == Some(&'/') {
+                for c in chars.by_ref() {
+                    if c == '\n' {
+                        break;
+                    }
+                }
+            } else if c == '"' {
+                let mut content = String::new();
+                while let Some(c) = chars.next() {
+                    match c {
+                        '"' => break,
+                        '\\' if chars.peek() == Some(&'\n') => {
+                            // Line continuation: the newline and the
+                            // next line's indent are not content.
+                            chars.next();
+                            while chars.peek().is_some_and(|c| c.is_whitespace()) {
+                                chars.next();
+                            }
+                        }
+                        '\\' => {
+                            // An escaped character is one rendered
+                            // character, never a space run.
+                            chars.next();
+                            content.push('x');
+                        }
+                        c => content.push(c),
+                    }
+                }
+                assert!(
+                    !content.contains("  "),
+                    "space run in client string literal: {content:?}"
+                );
+            }
+        }
     }
 
     #[test]
