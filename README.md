@@ -116,7 +116,7 @@ full JSON Schema 2020-12 form. The default `strict` keeps the rich form. See
 
 | Mode | Credential | Transport |
 |---|---|---|
-| `legacy` (default) | One `REDMINE_API_KEY` shared by every client. | stdio, http |
+| `legacy` (default) | One `REDMINE_API_KEY`, or a `REDMINE_USERNAME`/`REDMINE_PASSWORD` Basic-auth pair, shared by every client. | stdio, http |
 | `legacy-per-user` | Each request carries its caller's own `X-Redmine-API-Key`. | http only |
 | `oauth` | Each client presents a Redmine Doorkeeper bearer token, validated by RFC 7662 introspection and forwarded upstream verbatim. | http only |
 | `oauth-proxy` | This server is itself an authorization server: clients register via RFC 7591 DCR and run authorization-code + PKCE against `/authorize`/`/token`, which drive a second flow against Redmine on their behalf. | http only |

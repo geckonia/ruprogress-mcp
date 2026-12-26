@@ -10,7 +10,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use redmine_client::Credential;
+use redmine_client::{Credential, RedmineClientBuilder};
 use secrecy::SecretString;
 use serde_json::json;
 use url::Url;
@@ -48,11 +48,11 @@ pub struct Config {
     /// `REDMINE_REQUIRED_CUSTOM_FIELD_DEFAULTS`.
     pub custom_fields: CustomFieldConfig,
     /// `REDMINE_MCP_LOG_FORMAT`, default `text`. `main.rs` reads this
-    /// straight off the process environment (mirroring `RUST_LOG`/
-    /// `--log-level`, both of which also predate `Config`) since tracing
-    /// must be initialized before `Config::from_map` runs — its own startup
-    /// warnings depend on that order. This field exists so the value is
-    /// still validated, documented, and visible in `--print-config`.
+    /// (and `RUST_LOG`/`--log-level`) from the merged env map before
+    /// `Config::from_map` runs, since tracing must be initialized
+    /// first — its own startup warnings depend on that order. This
+    /// field exists so the value is still validated, documented, and
+    /// visible in `--print-config`.
     pub log_format: LogFormat,
 }
 
@@ -70,12 +70,78 @@ pub enum SchemaDialect {
 }
 
 /// Redmine connection settings.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RedmineConfig {
     pub url: Url,
     pub ssl_verify: bool,
+    /// `REDMINE_SSL_CERT`: PEM bytes of an additional CA bundle, merged
+    /// with the platform trust store. Validated at parse time.
+    pub ssl_cert_pem: Option<Vec<u8>>,
+    /// `REDMINE_SSL_CLIENT_CERT`: PEM bytes of a client certificate and
+    /// its private key in one file, for mTLS. Validated at parse time;
+    /// contains a private key, so it is never rendered by `Debug`,
+    /// `--print-config`, or a log line.
+    pub ssl_client_cert_pem: Option<Vec<u8>>,
     /// `REDMINE_VERSION`: declared by the operator, never detected.
     pub version: Option<RedmineVersion>,
+}
+
+impl core::fmt::Debug for RedmineConfig {
+    // Manual: `ssl_client_cert_pem` holds a private key.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("RedmineConfig")
+            .field("url", &self.url)
+            .field("ssl_verify", &self.ssl_verify)
+            .field(
+                "ssl_cert_pem",
+                &self.ssl_cert_pem.as_ref().map(|_| "<configured>"),
+            )
+            .field(
+                "ssl_client_cert_pem",
+                &self.ssl_client_cert_pem.as_ref().map(|_| "<redacted>"),
+            )
+            .field("version", &self.version)
+            .finish()
+    }
+}
+
+impl RedmineConfig {
+    /// Apply the TLS settings (`REDMINE_SSL_VERIFY`, `REDMINE_SSL_CERT`,
+    /// `REDMINE_SSL_CLIENT_CERT`) to a client builder. The one place
+    /// every client construction goes through, so no call site can
+    /// silently drop a configured certificate.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::Invalid`] naming the variable whose PEM
+    /// the builder rejects. Parse-time validation makes this
+    /// unreachable in practice; it is still an error, never a fallback
+    /// to default roots or no client identity.
+    pub fn apply_tls_options(
+        &self,
+        builder: RedmineClientBuilder,
+    ) -> Result<RedmineClientBuilder, ConfigError> {
+        let mut builder = builder.danger_accept_invalid_certs(!self.ssl_verify);
+        if let Some(pem) = &self.ssl_cert_pem {
+            builder = builder
+                .add_root_certificate_pem(pem)
+                .map_err(|_| ConfigError::Invalid {
+                    var: "REDMINE_SSL_CERT",
+                    expected: "a path to a PEM CA certificate bundle",
+                    because: "the file does not parse as a PEM certificate bundle".to_string(),
+                })?;
+        }
+        if let Some(pem) = &self.ssl_client_cert_pem {
+            builder = builder.client_identity_pem(pem).map_err(|_| {
+                ConfigError::Invalid {
+                    var: "REDMINE_SSL_CLIENT_CERT",
+                    expected: "a path to a PEM file holding a client certificate and its private key",
+                    because: "the file does not parse as a PEM client identity".to_string(),
+                }
+            })?;
+        }
+        Ok(builder)
+    }
 }
 
 /// A Redmine release as `MAJOR.MINOR.PATCH`.
@@ -437,7 +503,35 @@ fn required(
     var: &'static str,
     because: &'static str,
 ) -> Result<String, ConfigError> {
-    optional(vars, var).ok_or(ConfigError::Missing { var, because })
+    // A whitespace-only value is no value: a blank client id would
+    // otherwise boot and only fail downstream, unnamed.
+    optional(vars, var)
+        .filter(|v| !v.trim().is_empty())
+        .ok_or(ConfigError::Missing { var, because })
+}
+
+/// An optional value that must not be whitespace-only when set: a
+/// blank identity/path is a templating accident that would otherwise
+/// boot and only fail downstream, unnamed. Every free-form
+/// `optional()` consumer whose blank form no downstream parser
+/// rejects (username, upstream client id, attachments dir) goes
+/// through here, so the shapes cannot drift apart; the remaining
+/// consumers reject blank in their own parse (enum, number, URL,
+/// csv, path grammar) or warn by name (scopes, unused names).
+fn optional_nonblank(
+    vars: &EnvMap,
+    var: &'static str,
+    expected: &'static str,
+) -> Result<Option<String>, ConfigError> {
+    match optional(vars, var) {
+        Some(value) if value.trim().is_empty() => Err(ConfigError::Invalid {
+            var,
+            expected,
+            because: "the value is whitespace only; unset the variable instead of setting it blank"
+                .to_string(),
+        }),
+        other => Ok(other),
+    }
 }
 
 fn optional_bool(vars: &EnvMap, var: &'static str, default: bool) -> Result<bool, ConfigError> {
@@ -457,24 +551,143 @@ fn optional_bool(vars: &EnvMap, var: &'static str, default: bool) -> Result<bool
 
 /// Reads `NAME` or `NAME_FILE` (Docker/K8s secrets). Both set is a
 /// `Conflict`. Trims exactly one trailing newline from a file's contents.
+/// A file that is empty once that newline is trimmed is `Invalid`: an
+/// empty secret mount must not boot as an empty credential that only
+/// fails downstream as a 401 (the inline form is already `Missing`).
 fn secret(vars: &EnvMap, var: &'static str) -> Result<Option<SecretString>, ConfigError> {
     let file_var = format!("{var}_FILE");
     match (optional(vars, var), optional(vars, &file_var)) {
         (Some(_), Some(_)) => Err(ConfigError::Conflict {
             because: format!("both {var} and {var}_FILE are set; use only one"),
         }),
-        (Some(v), None) => Ok(Some(SecretString::from(v))),
+        (Some(v), None) => {
+            // Whitespace-only is the inline form of the empty secret
+            // file below: a templating accident, not a credential.
+            if v.trim().is_empty() {
+                return Err(ConfigError::Invalid {
+                    var,
+                    expected: "a non-empty secret",
+                    because: "the value is empty or whitespace only".to_string(),
+                });
+            }
+            Ok(Some(SecretString::from(v)))
+        }
         (None, Some(path)) => {
             let contents = std::fs::read_to_string(&path).map_err(|e| ConfigError::Invalid {
                 var,
                 expected: "a readable file",
                 because: format!("failed to read {var}_FILE: {e}"),
             })?;
-            let trimmed = contents.strip_suffix('\n').unwrap_or(&contents);
+            let trimmed = contents
+                .strip_suffix("\r\n")
+                .or_else(|| contents.strip_suffix('\n'))
+                .unwrap_or(&contents);
+            if trimmed.trim().is_empty() {
+                return Err(ConfigError::Invalid {
+                    var,
+                    expected: "a non-empty secret",
+                    because: format!("the file named by {var}_FILE is empty"),
+                });
+            }
             Ok(Some(SecretString::from(trimmed.to_string())))
         }
         (None, None) => Ok(None),
     }
+}
+
+/// Upper bound on a `REDMINE_SSL_CERT`/`REDMINE_SSL_CLIENT_CERT` file.
+/// A full public CA bundle is well under this; anything larger is not a
+/// certificate file and is refused rather than read whole.
+const MAX_PEM_FILE_BYTES: u64 = 1024 * 1024;
+
+/// Read the PEM file named by `var`, bounded by [`MAX_PEM_FILE_BYTES`].
+/// The path itself is never echoed in an error, matching `secret`.
+fn pem_file(vars: &EnvMap, var: &'static str) -> Result<Option<Vec<u8>>, ConfigError> {
+    use std::io::Read as _;
+
+    let Some(path) = optional(vars, var) else {
+        return Ok(None);
+    };
+    let invalid = |because: String| ConfigError::Invalid {
+        var,
+        expected: "a path to a readable PEM file",
+        because,
+    };
+    let file = std::fs::File::open(&path)
+        .map_err(|e| invalid(format!("failed to read the file named by {var}: {e}")))?;
+    let mut pem = Vec::new();
+    file.take(MAX_PEM_FILE_BYTES + 1)
+        .read_to_end(&mut pem)
+        .map_err(|e| invalid(format!("failed to read the file named by {var}: {e}")))?;
+    if u64::try_from(pem.len()).unwrap_or(u64::MAX) > MAX_PEM_FILE_BYTES {
+        return Err(invalid(format!(
+            "the file named by {var} is larger than {MAX_PEM_FILE_BYTES} bytes"
+        )));
+    }
+    Ok(Some(pem))
+}
+
+/// The PEM block labels in `pem`, in order. Only the `-----BEGIN <label>-----`
+/// framing lines are read — the material itself is parsed (and, for a
+/// client identity, cryptographically checked) by reqwest/rustls. This
+/// count is what rejects shapes the parser tolerates silently: a second
+/// private key, a second certificate, or a private key in a CA bundle.
+fn pem_block_labels(pem: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(pem)
+        .lines()
+        .filter_map(|line| {
+            line.trim()
+                .strip_prefix("-----BEGIN ")?
+                .strip_suffix("-----")
+                .map(ToString::to_string)
+        })
+        .collect()
+}
+
+/// Any label ending in `PRIVATE KEY` is a private key, whatever prefix
+/// the producing tool used (`RSA`, `EC`, `OPENSSH`, `DSA`, `ENCRYPTED`,
+/// or a future one): enumerating prefixes is how a standard label
+/// (`ENCRYPTED PRIVATE KEY`, openssl's PKCS#8 form) slips a key into a
+/// CA bundle. Case and whitespace runs are normalised first, so a
+/// non-canonical framing the PEM parser would ignore is still caught.
+fn is_private_key_label(label: &str) -> bool {
+    let normalised = label
+        .split_whitespace()
+        .map(str::to_ascii_uppercase)
+        .collect::<Vec<_>>()
+        .join(" ");
+    normalised == "PRIVATE KEY" || normalised.ends_with(" PRIVATE KEY")
+}
+
+/// Validate a `REDMINE_SSL_CLIENT_CERT` PEM as exactly one certificate
+/// and exactly one private key that belong together. `Identity::from_pem`
+/// alone accepts a mismatched pair (and a second key), which then dies
+/// unnamed when the HTTP client is built at startup; building a client
+/// here surfaces that failure at parse time, naming the variable, so
+/// `--print-config` refuses it too.
+fn validate_client_identity(pem: &[u8]) -> Result<(), ConfigError> {
+    let invalid = |because: &str| ConfigError::Invalid {
+        var: "REDMINE_SSL_CLIENT_CERT",
+        expected: "a path to a PEM file holding exactly one client certificate and its matching private key",
+        because: because.to_string(),
+    };
+    let labels = pem_block_labels(pem);
+    let certs = labels.iter().filter(|l| *l == "CERTIFICATE").count();
+    let keys = labels.iter().filter(|l| is_private_key_label(l)).count();
+    if certs != 1 || keys != 1 || labels.len() != 2 {
+        return Err(invalid(
+            "the file does not hold exactly one certificate and one private key",
+        ));
+    }
+    let identity = reqwest::Identity::from_pem(pem)
+        .map_err(|_| invalid("the file does not parse as a PEM client identity"))?;
+    reqwest::Client::builder()
+        .identity(identity)
+        .build()
+        .map_err(|_| {
+            invalid("the certificate and private key do not belong together, or the key cannot be used for TLS client authentication")
+        })?;
+    Ok(())
 }
 
 fn parse_redmine(vars: &EnvMap) -> Result<RedmineConfig, ConfigError> {
@@ -504,9 +717,47 @@ fn parse_redmine(vars: &EnvMap) -> Result<RedmineConfig, ConfigError> {
     reject_query_fragment(&url, "REDMINE_URL")?;
     reject_bad_url_host(&url, &raw, "REDMINE_URL")?;
     let ssl_verify = optional_bool(vars, "REDMINE_SSL_VERIFY", true)?;
-    if !ssl_verify {
-        tracing::warn!("REDMINE_SSL_VERIFY=false: TLS certificate verification is disabled");
-    }
+    // Validated here, not only when the client is built, so
+    // `--print-config` refuses a bad path or PEM too. The underlying
+    // parse error is not echoed: it is not needed to fix the file, and
+    // the client-cert file holds a private key.
+    let ssl_cert_pem = match pem_file(vars, "REDMINE_SSL_CERT")? {
+        None => None,
+        Some(pem) => {
+            let certs =
+                reqwest::Certificate::from_pem_bundle(&pem).map_err(|_| ConfigError::Invalid {
+                    var: "REDMINE_SSL_CERT",
+                    expected: "a path to a PEM CA certificate bundle",
+                    because: "the file does not parse as a PEM certificate bundle".to_string(),
+                })?;
+            if certs.is_empty() {
+                return Err(ConfigError::Invalid {
+                    var: "REDMINE_SSL_CERT",
+                    expected: "a path to a PEM CA certificate bundle",
+                    because: "the file contains no certificates".to_string(),
+                });
+            }
+            if pem_block_labels(&pem)
+                .iter()
+                .any(|label| is_private_key_label(label))
+            {
+                return Err(ConfigError::Invalid {
+                    var: "REDMINE_SSL_CERT",
+                    expected: "a path to a PEM CA certificate bundle",
+                    because: "the file contains a private key; a CA bundle holds certificates only (a client identity belongs in REDMINE_SSL_CLIENT_CERT)"
+                        .to_string(),
+                });
+            }
+            Some(pem)
+        }
+    };
+    let ssl_client_cert_pem = match pem_file(vars, "REDMINE_SSL_CLIENT_CERT")? {
+        None => None,
+        Some(pem) => {
+            validate_client_identity(&pem)?;
+            Some(pem)
+        }
+    };
     let version = match optional(vars, "REDMINE_VERSION") {
         None => None,
         Some(raw) => Some(raw.parse().map_err(|()| ConfigError::Invalid {
@@ -515,13 +766,51 @@ fn parse_redmine(vars: &EnvMap) -> Result<RedmineConfig, ConfigError> {
             because: format!("got {raw:?}"),
         })?),
     };
-    Ok(RedmineConfig {
+    let config = RedmineConfig {
         url,
         ssl_verify,
+        ssl_cert_pem,
+        ssl_client_cert_pem,
         version,
-    })
+    };
+    for warning in tls_warnings(&config, optional(vars, "REDMINE_SSL_VERIFY").is_some()) {
+        tracing::warn!("{warning}");
+    }
+    Ok(config)
 }
 
+/// TLS settings that cannot take effect in the resolved configuration,
+/// as warning messages for the caller to log. Pure, like
+/// [`recognised_but_unused_warnings`], so the matrix is testable
+/// without a tracing subscriber.
+fn tls_warnings(redmine: &RedmineConfig, ssl_verify_set: bool) -> Vec<&'static str> {
+    let mut warnings = Vec::new();
+    if redmine.url.scheme() == "http" {
+        if ssl_verify_set {
+            warnings.push(
+                "REDMINE_SSL_VERIFY is set but REDMINE_URL is http: no TLS handshake happens, so the verification setting has no effect",
+            );
+        }
+        if redmine.ssl_cert_pem.is_some() {
+            warnings.push(
+                "REDMINE_SSL_CERT is set but REDMINE_URL is http: no TLS handshake happens, so the configured CA bundle is not used",
+            );
+        }
+        if redmine.ssl_client_cert_pem.is_some() {
+            warnings.push(
+                "REDMINE_SSL_CLIENT_CERT is set but REDMINE_URL is http: no TLS handshake happens, so the configured client certificate is not presented",
+            );
+        }
+    } else if !redmine.ssl_verify {
+        warnings.push("REDMINE_SSL_VERIFY=false: TLS certificate verification is disabled");
+        if redmine.ssl_cert_pem.is_some() {
+            warnings.push(
+                "REDMINE_SSL_CERT is set but REDMINE_SSL_VERIFY=false: certificate verification is disabled, so the configured CA bundle has no effect",
+            );
+        }
+    }
+    warnings
+}
 fn parse_bind(vars: &EnvMap) -> Result<SocketAddr, ConfigError> {
     // An IP literal, not a hostname: resolving a name at bind time would make
     // the interface the server actually listens on depend on DNS, which is not
@@ -717,13 +1006,8 @@ fn parse_custom_field_defaults(
 fn parse_custom_fields(vars: &EnvMap) -> Result<CustomFieldConfig, ConfigError> {
     let autofill_required = optional_bool(vars, "REDMINE_AUTOFILL_REQUIRED_CUSTOM_FIELDS", false)?;
     let defaults = parse_custom_field_defaults(vars)?;
-    if !autofill_required && !defaults.is_empty() {
-        tracing::warn!(
-            "REDMINE_REQUIRED_CUSTOM_FIELD_DEFAULTS is set but \
-             REDMINE_AUTOFILL_REQUIRED_CUSTOM_FIELDS is not true; the configured defaults will \
-             never be used"
-        );
-    }
+    // The autofill-off / read-only warnings for `defaults` live in
+    // `recognised_but_unused_warnings`, with every other gated-off name.
     Ok(CustomFieldConfig {
         autofill_required,
         defaults,
@@ -1275,8 +1559,11 @@ fn parse_discovery_as(vars: &EnvMap) -> Result<DiscoveryAs, ConfigError> {
     }
 }
 
-/// `REDMINE_MCP_SCOPES`: narrows `full` (D2). Unset or blank leaves `full`
-/// untouched, matching [`optional`]'s "set but empty" treatment.
+/// `REDMINE_MCP_SCOPES`: narrows `full` (D2), in both `oauth` and
+/// `oauth-proxy` (the shared resource parse). Unset, empty, or blank
+/// leaves `full` untouched; empty/blank warn at startup (see
+/// [`empty_value_warnings`] / [`recognised_but_unused_warnings`]) rather
+/// than silently advertising the full set.
 fn parse_scopes(vars: &EnvMap, full: Vec<&'static str>) -> Result<Vec<&'static str>, ConfigError> {
     let Some(raw) = optional(vars, "REDMINE_MCP_SCOPES") else {
         return Ok(full);
@@ -1297,13 +1584,57 @@ fn parse_auth(
     let mode = optional(vars, "REDMINE_AUTH_MODE").unwrap_or_else(|| "legacy".to_string());
     match mode.as_str() {
         "legacy" => {
-            let credential = secret(vars, "REDMINE_API_KEY")?.ok_or(ConfigError::Missing {
-                var: "REDMINE_API_KEY",
-                because: "legacy auth mode requires an API key (REDMINE_API_KEY or REDMINE_API_KEY_FILE)",
-            })?;
-            Ok(AuthMode::Legacy {
-                credential: Credential::ApiKey(credential),
-            })
+            // Exactly one credential source: an API key, or a
+            // username/password pair sent as HTTP Basic auth. Both set
+            // is a conflict rather than a silent precedence — which
+            // identity the server acts as must never be a guess.
+            let api_key = secret(vars, "REDMINE_API_KEY")?;
+            let username = optional_nonblank(
+                vars,
+                "REDMINE_USERNAME",
+                "a non-blank username without a colon or control characters",
+            )?;
+            let password = secret(vars, "REDMINE_PASSWORD")?;
+            let credential = match (api_key, username, password) {
+                (Some(key), None, None) => Credential::ApiKey(key),
+                (None, Some(user), Some(pass)) => {
+                    if user.contains(':') || user.chars().any(char::is_control) {
+                        return Err(ConfigError::Invalid {
+                            var: "REDMINE_USERNAME",
+                            expected: "a non-blank username without a colon or control characters",
+                            because: "HTTP Basic auth cannot carry such a username".to_string(),
+                        });
+                    }
+                    Credential::Basic { user, pass }
+                }
+                (Some(_), _, _) => {
+                    return Err(ConfigError::Conflict {
+                        because: "both REDMINE_API_KEY(_FILE) and REDMINE_USERNAME/REDMINE_PASSWORD(_FILE) are set; use only one credential source"
+                            .to_string(),
+                    });
+                }
+                (None, Some(_), None) => {
+                    return Err(ConfigError::Missing {
+                        var: "REDMINE_PASSWORD",
+                        because: "REDMINE_USERNAME is set, so legacy auth mode needs REDMINE_PASSWORD (or REDMINE_PASSWORD_FILE) to go with it",
+                    });
+                }
+                (None, None, Some(_)) => {
+                    return Err(ConfigError::Missing {
+                        var: "REDMINE_USERNAME",
+                        because: "REDMINE_PASSWORD is set, so legacy auth mode needs REDMINE_USERNAME to go with it",
+                    });
+                }
+                (None, None, None) => {
+                    return Err(ConfigError::Missing {
+                        var: "REDMINE_API_KEY",
+                        because: "legacy auth mode requires an API key (REDMINE_API_KEY or \
+                                  REDMINE_API_KEY_FILE) or a \
+                                  REDMINE_USERNAME/REDMINE_PASSWORD pair",
+                    });
+                }
+            };
+            Ok(AuthMode::Legacy { credential })
         }
         "legacy-per-user" => {
             if optional(vars, "REDMINE_PER_USER_TRUST_PROXY").as_deref() != Some("true") {
@@ -1340,17 +1671,6 @@ fn parse_auth(
                 });
             }
             resource.discovery_as = DiscoveryAs::SelfHosted;
-
-            // P3: accepted for `.env`-ports-unchanged compatibility with the
-            // reference, and warned about once rather than silently ignored.
-            if optional(vars, "REDMINE_MCP_JWT_SIGNING_KEY").is_some()
-                || optional(vars, "REDMINE_MCP_JWT_SIGNING_KEY_FILE").is_some()
-            {
-                tracing::warn!(
-                    "REDMINE_MCP_JWT_SIGNING_KEY(_FILE) is set but unused: oauth-proxy mode \
-                     issues opaque reference tokens (P2), never signed JWTs"
-                );
-            }
 
             let (upstream_client_id, upstream_client_secret) =
                 parse_upstream_client(vars, &resource)?;
@@ -1427,7 +1747,11 @@ fn parse_upstream_client(
     vars: &EnvMap,
     resource: &OAuthConfig,
 ) -> Result<(String, SecretString), ConfigError> {
-    let id = optional(vars, "REDMINE_OAUTH_CLIENT_ID");
+    let id = optional_nonblank(
+        vars,
+        "REDMINE_OAUTH_CLIENT_ID",
+        "a non-blank OAuth client id",
+    )?;
     let client_secret = secret(vars, "REDMINE_OAUTH_CLIENT_SECRET")?;
     match (id, client_secret) {
         (Some(id), Some(secret)) => Ok((id, secret)),
@@ -1652,11 +1976,13 @@ fn positive_u64(vars: &EnvMap, var: &'static str, default: u64) -> Result<u64, C
     Ok(value)
 }
 
-fn parse_attachments_dir(vars: &EnvMap) -> PathBuf {
-    optional(vars, "ATTACHMENTS_DIR").map_or_else(
-        || std::env::temp_dir().join("ruprogress-mcp-attachments"),
-        PathBuf::from,
-    )
+fn parse_attachments_dir(vars: &EnvMap) -> Result<PathBuf, ConfigError> {
+    // A whitespace-only path is a templating accident, not a
+    // directory anyone meant to create (`optional_nonblank`).
+    match optional_nonblank(vars, "ATTACHMENTS_DIR", "a directory path")? {
+        None => Ok(std::env::temp_dir().join("ruprogress-mcp-attachments")),
+        Some(raw) => Ok(PathBuf::from(raw)),
+    }
 }
 
 /// `REDMINE_MCP_UPLOAD_FILE_ROOTS`: a csv of absolute directory paths.
@@ -1820,7 +2146,7 @@ fn parse_attachments(vars: &EnvMap) -> Result<AttachmentConfig, ConfigError> {
         DEFAULT_ATTACHMENT_EXPIRES_MINUTES,
     )?;
     Ok(AttachmentConfig {
-        dir: parse_attachments_dir(vars),
+        dir: parse_attachments_dir(vars)?,
         max_download_bytes,
         store_max_bytes,
         auto_cleanup_enabled: optional_bool(vars, "AUTO_CLEANUP_ENABLED", true)?,
@@ -1830,6 +2156,353 @@ fn parse_attachments(vars: &EnvMap) -> Result<AttachmentConfig, ConfigError> {
         expose_admin_tools: optional_bool(vars, "REDMINE_MCP_EXPOSE_ADMIN_TOOLS", false)?,
         public_url_rewrite: parse_public_url_rewrite(vars)?,
     })
+}
+
+/// Every variable name this server recognises: the full set
+/// `docs/configuration.md` and `.env.example` document. A name set to an
+/// empty value is treated as unset everywhere (see [`optional`]), so it
+/// warns here rather than silently taking the default; a name that
+/// cannot take effect in the resolved auth mode / transport warns as
+/// unused. Together with the parse paths, that is what makes
+/// "recognised" never mean "silently accepted with no effect".
+const RECOGNISED_VARS: &[&str] = &[
+    "REDMINE_URL",
+    "REDMINE_AUTH_MODE",
+    "REDMINE_API_KEY",
+    "REDMINE_API_KEY_FILE",
+    "REDMINE_USERNAME",
+    "REDMINE_PASSWORD",
+    "REDMINE_PASSWORD_FILE",
+    "REDMINE_PER_USER_TRUST_PROXY",
+    "REDMINE_PER_USER_AUDIT_IDENTITY",
+    "REDMINE_MCP_BASE_URL",
+    "REDMINE_INTROSPECT_CLIENT_ID",
+    "REDMINE_INTROSPECT_CLIENT_SECRET",
+    "REDMINE_INTROSPECT_CLIENT_SECRET_FILE",
+    "REDMINE_OAUTH_TOKEN_CACHE_TTL_SECONDS",
+    "REDMINE_OAUTH_DISCOVERY_AS",
+    "REDMINE_MCP_SCOPES",
+    "REDMINE_OAUTH_SCOPE_ENFORCEMENT",
+    "REDMINE_OAUTH_CLIENT_ID",
+    "REDMINE_OAUTH_CLIENT_SECRET",
+    "REDMINE_OAUTH_CLIENT_SECRET_FILE",
+    "REDMINE_MCP_ALLOWED_CLIENT_REDIRECT_URIS",
+    "REDMINE_MCP_JWT_SIGNING_KEY",
+    "REDMINE_MCP_JWT_SIGNING_KEY_FILE",
+    "REDMINE_VERSION",
+    "REDMINE_SSL_VERIFY",
+    "REDMINE_SSL_CERT",
+    "REDMINE_SSL_CLIENT_CERT",
+    "FASTMCP_HOME",
+    "REDMINE_MCP_READ_ONLY",
+    "REDMINE_MCP_MAX_RESPONSE_ITEMS",
+    "REDMINE_MCP_MAX_RESPONSE_BYTES",
+    "REDMINE_MCP_SCHEMA_DIALECT",
+    "REDMINE_AGILE_ENABLED",
+    "REDMINE_CHECKLISTS_ENABLED",
+    "REDMINE_PRODUCTS_ENABLED",
+    "REDMINE_CRM_ENABLED",
+    "REDMINE_DMSF_ENABLED",
+    "REDMINE_TAGS_ENABLED",
+    "REDMINE_AUTOFILL_REQUIRED_CUSTOM_FIELDS",
+    "REDMINE_REQUIRED_CUSTOM_FIELD_DEFAULTS",
+    "REDMINE_MCP_LOG_FORMAT",
+    "SERVER_HOST",
+    "SERVER_PORT",
+    "PUBLIC_HOST",
+    "PUBLIC_PORT",
+    "PUBLIC_SCHEME",
+    "REDMINE_MCP_ALLOW_UNAUTHENTICATED_NETWORK",
+    "FASTMCP_STREAMABLE_HTTP_PATH",
+    "REDMINE_MCP_ALLOWED_HOSTS",
+    "REDMINE_MCP_ALLOWED_ORIGINS",
+    "REDMINE_MCP_MAX_REQUEST_BODY_BYTES",
+    "HEALTH_INTROSPECTION_TTL_SECONDS",
+    "REDMINE_MCP_RATE_LIMIT_ENABLED",
+    "REDMINE_MCP_RATE_LIMIT_RPS",
+    "REDMINE_MCP_RATE_LIMIT_BURST",
+    "REDMINE_MCP_RATE_LIMIT_AUTH_RPS",
+    "REDMINE_MCP_RATE_LIMIT_AUTH_BURST",
+    "REDMINE_MCP_RATE_LIMIT_MAX_KEYS",
+    "ATTACHMENTS_DIR",
+    "ATTACHMENT_MAX_DOWNLOAD_BYTES",
+    "ATTACHMENT_STORE_MAX_BYTES",
+    "AUTO_CLEANUP_ENABLED",
+    "CLEANUP_INTERVAL_MINUTES",
+    "ATTACHMENT_EXPIRES_MINUTES",
+    "REDMINE_MCP_UPLOAD_FILE_ROOTS",
+    "REDMINE_MCP_EXPOSE_ADMIN_TOOLS",
+    "REDMINE_PUBLIC_URL",
+];
+
+/// Recognised names that have no effect in the resolved configuration
+/// warn at startup instead of being silently accepted: an operator who
+/// set one reasonably believes it is in force. Presence is checked
+/// without reading any secret file the name points at, and an empty
+/// value still counts as set — empty is how a templated deployment
+/// most often leaves a name behind.
+const FASTMCP_HOME_VARS: &[&str] = &["FASTMCP_HOME"];
+
+const JWT_SIGNING_KEY_VARS: &[&str] = &[
+    "REDMINE_MCP_JWT_SIGNING_KEY",
+    "REDMINE_MCP_JWT_SIGNING_KEY_FILE",
+];
+
+const LEGACY_CREDENTIAL_VARS: &[&str] = &[
+    "REDMINE_API_KEY",
+    "REDMINE_API_KEY_FILE",
+    "REDMINE_USERNAME",
+    "REDMINE_PASSWORD",
+    "REDMINE_PASSWORD_FILE",
+];
+
+const PER_USER_VARS: &[&str] = &[
+    "REDMINE_PER_USER_TRUST_PROXY",
+    "REDMINE_PER_USER_AUDIT_IDENTITY",
+];
+
+const OAUTH_VARS: &[&str] = &[
+    "REDMINE_MCP_BASE_URL",
+    "REDMINE_INTROSPECT_CLIENT_ID",
+    "REDMINE_INTROSPECT_CLIENT_SECRET",
+    "REDMINE_INTROSPECT_CLIENT_SECRET_FILE",
+    "REDMINE_OAUTH_TOKEN_CACHE_TTL_SECONDS",
+    "REDMINE_OAUTH_DISCOVERY_AS",
+    "REDMINE_MCP_SCOPES",
+    "REDMINE_OAUTH_SCOPE_ENFORCEMENT",
+];
+
+const OAUTH_PROXY_VARS: &[&str] = &[
+    "REDMINE_OAUTH_CLIENT_ID",
+    "REDMINE_OAUTH_CLIENT_SECRET",
+    "REDMINE_OAUTH_CLIENT_SECRET_FILE",
+    "REDMINE_MCP_ALLOWED_CLIENT_REDIRECT_URIS",
+];
+
+const HTTP_TRANSPORT_VARS: &[&str] = &[
+    "SERVER_HOST",
+    "SERVER_PORT",
+    "PUBLIC_HOST",
+    "PUBLIC_PORT",
+    "PUBLIC_SCHEME",
+    "FASTMCP_STREAMABLE_HTTP_PATH",
+    "REDMINE_MCP_ALLOWED_HOSTS",
+    "REDMINE_MCP_ALLOWED_ORIGINS",
+    "REDMINE_MCP_MAX_REQUEST_BODY_BYTES",
+    "HEALTH_INTROSPECTION_TTL_SECONDS",
+    "REDMINE_MCP_RATE_LIMIT_ENABLED",
+    "REDMINE_MCP_RATE_LIMIT_RPS",
+    "REDMINE_MCP_RATE_LIMIT_BURST",
+    "REDMINE_MCP_RATE_LIMIT_AUTH_RPS",
+    "REDMINE_MCP_RATE_LIMIT_AUTH_BURST",
+    "REDMINE_MCP_RATE_LIMIT_MAX_KEYS",
+];
+
+const RATE_LIMIT_PARAM_VARS: &[&str] = &[
+    "REDMINE_MCP_RATE_LIMIT_RPS",
+    "REDMINE_MCP_RATE_LIMIT_BURST",
+    "REDMINE_MCP_RATE_LIMIT_AUTH_RPS",
+    "REDMINE_MCP_RATE_LIMIT_AUTH_BURST",
+    "REDMINE_MCP_RATE_LIMIT_MAX_KEYS",
+];
+
+const RATE_LIMIT_AUTH_VARS: &[&str] = &[
+    "REDMINE_MCP_RATE_LIMIT_AUTH_RPS",
+    "REDMINE_MCP_RATE_LIMIT_AUTH_BURST",
+];
+
+const CLEANUP_INTERVAL_VARS: &[&str] = &["CLEANUP_INTERVAL_MINUTES"];
+
+/// Names whose only consumers are write tools `REDMINE_MCP_READ_ONLY`
+/// removes from the router (`upload_file`, `create_redmine_issue`,
+/// `update_redmine_issue`).
+const READ_ONLY_UNUSED_VARS: &[&str] = &[
+    "REDMINE_MCP_UPLOAD_FILE_ROOTS",
+    "REDMINE_AUTOFILL_REQUIRED_CUSTOM_FIELDS",
+    "REDMINE_REQUIRED_CUSTOM_FIELD_DEFAULTS",
+];
+
+const CUSTOM_FIELD_DEFAULTS_VARS: &[&str] = &["REDMINE_REQUIRED_CUSTOM_FIELD_DEFAULTS"];
+
+const PUBLIC_QUALIFIER_VARS: &[&str] = &["PUBLIC_PORT", "PUBLIC_SCHEME"];
+
+const ALLOW_UNAUTHENTICATED_VARS: &[&str] = &["REDMINE_MCP_ALLOW_UNAUTHENTICATED_NETWORK"];
+
+/// Recognised names set to an empty value: treated as unset
+/// everywhere, so each warns naming itself instead of silently taking
+/// its default. Emitted before any parsing in `Config::from_map`, so
+/// the name is still reported when a later parse failure (for example
+/// an empty `REDMINE_AUTH_MODE` defaulting to legacy, which then
+/// refuses for want of a legacy credential) stops the boot.
+fn empty_value_warnings(vars: &EnvMap) -> Vec<String> {
+    RECOGNISED_VARS
+        .iter()
+        .filter(|name| vars.get(**name).is_some_and(String::is_empty))
+        .map(|name| format!("{name} is set but empty; it is treated as unset"))
+        .collect()
+}
+
+/// (names, in-force condition, why they are inert when it fails) for
+/// every gated recognised name: auth-mode, transport, and
+/// boolean-switch gating in one table, so a new gate is one row.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the resolved configuration facts the gate table reads"
+)]
+fn gated_unused_names(
+    vars: &EnvMap,
+    auth: &AuthMode,
+    transport: &TransportConfig,
+    read_only: bool,
+    attachments: &AttachmentConfig,
+    custom_fields: &CustomFieldConfig,
+) -> Vec<(&'static [&'static str], bool, &'static str)> {
+    let legacy = matches!(auth, AuthMode::Legacy { .. });
+    let per_user = matches!(auth, AuthMode::LegacyPerUser { .. });
+    let oauth = matches!(auth, AuthMode::OAuth(_) | AuthMode::OAuthProxy(_));
+    let proxy = matches!(auth, AuthMode::OAuthProxy(_));
+    let http = transport.as_http();
+    // (names, in-force condition, why they are inert when it fails)
+    vec![
+        (
+            FASTMCP_HOME_VARS,
+            false,
+            "this server keeps no state directory (oauth-proxy registrations and tokens are \
+             in-memory only and do not survive a restart)",
+        ),
+        (
+            JWT_SIGNING_KEY_VARS,
+            false,
+            "oauth-proxy mode issues opaque reference tokens, never signed JWTs",
+        ),
+        (
+            LEGACY_CREDENTIAL_VARS,
+            legacy,
+            "outside legacy auth mode each request carries its own credential",
+        ),
+        (
+            PER_USER_VARS,
+            per_user,
+            "it only takes effect in legacy-per-user auth mode",
+        ),
+        (
+            OAUTH_VARS,
+            oauth,
+            "it only takes effect in oauth and oauth-proxy auth modes",
+        ),
+        (
+            OAUTH_PROXY_VARS,
+            proxy,
+            "it only takes effect in oauth-proxy auth mode",
+        ),
+        (
+            HTTP_TRANSPORT_VARS,
+            http.is_some(),
+            "it only takes effect on the http transport",
+        ),
+        (
+            RATE_LIMIT_PARAM_VARS,
+            // On stdio the HTTP-transport entry above already names
+            // these; here only the limiter-disabled shape is inert.
+            http.is_none_or(|h| h.rate_limit.enabled),
+            "REDMINE_MCP_RATE_LIMIT_ENABLED=false constructs no limiter, so the rate-limit \
+             parameters have no effect",
+        ),
+        (
+            RATE_LIMIT_AUTH_VARS,
+            proxy,
+            "the strict rate-limit class only guards the oauth-proxy endpoints",
+        ),
+        (
+            CLEANUP_INTERVAL_VARS,
+            attachments.auto_cleanup_enabled,
+            "AUTO_CLEANUP_ENABLED=false runs no attachment sweeper, so the cleanup interval \
+             has no effect",
+        ),
+        (
+            READ_ONLY_UNUSED_VARS,
+            !read_only,
+            "REDMINE_MCP_READ_ONLY=true removes the write tools that read it",
+        ),
+        (
+            CUSTOM_FIELD_DEFAULTS_VARS,
+            custom_fields.autofill_required,
+            "REDMINE_AUTOFILL_REQUIRED_CUSTOM_FIELDS is not true; the configured defaults \
+             will never be used",
+        ),
+        (
+            PUBLIC_QUALIFIER_VARS,
+            optional(vars, "PUBLIC_HOST").is_some(),
+            "it only qualifies PUBLIC_HOST, which is not set",
+        ),
+        (
+            ALLOW_UNAUTHENTICATED_VARS,
+            legacy && http.is_some_and(|h| !h.bind.ip().is_loopback()),
+            "it only takes effect for legacy auth mode on a non-loopback http bind",
+        ),
+    ]
+}
+
+fn recognised_but_unused_warnings(
+    vars: &EnvMap,
+    auth: &AuthMode,
+    transport: &TransportConfig,
+    read_only: bool,
+    attachments: &AttachmentConfig,
+    custom_fields: &CustomFieldConfig,
+) -> Vec<String> {
+    let oauth = matches!(auth, AuthMode::OAuth(_) | AuthMode::OAuthProxy(_));
+    let gated = gated_unused_names(vars, auth, transport, read_only, attachments, custom_fields);
+
+    let mut warned: Vec<&str> = Vec::new();
+    let mut warnings = Vec::new();
+    for (names, in_force, why) in &gated {
+        if *in_force {
+            continue;
+        }
+        for name in *names {
+            // An empty value already warned as empty before parsing
+            // (see `empty_value_warnings`); one warning per name.
+            let set_non_empty = vars.get(*name).is_some_and(|v| !v.is_empty());
+            if set_non_empty && !warned.contains(name) {
+                warned.push(name);
+                warnings.push(format!("{name} is set but unused: {why}"));
+            }
+        }
+    }
+    // A blank (whitespace-only) scope list narrows nothing: the full
+    // advertised set applies, which must not pass silently. Outside
+    // the oauth modes the gated entry above already named it unused.
+    if oauth
+        && vars
+            .get("REDMINE_MCP_SCOPES")
+            .is_some_and(|v| !v.is_empty() && v.trim().is_empty())
+    {
+        warnings.push(
+            "REDMINE_MCP_SCOPES is set but blank; the full advertised scope set applies"
+                .to_string(),
+        );
+    }
+    warnings
+}
+
+/// The credential an `http` `REDMINE_URL` sends unencrypted, per auth
+/// mode: every mode sends one, only which differs.
+fn http_credential_warning(auth: &AuthMode) -> &'static str {
+    match auth {
+        AuthMode::Legacy { .. } => {
+            "REDMINE_URL is http: the legacy credential (API key or username/password) is sent to Redmine unencrypted"
+        }
+        AuthMode::LegacyPerUser { .. } => {
+            "REDMINE_URL is http: each request's per-user API key is forwarded to Redmine unencrypted"
+        }
+        AuthMode::OAuth(_) => {
+            "REDMINE_URL is http: the introspection client secret and each request's bearer token are sent to Redmine unencrypted"
+        }
+        AuthMode::OAuthProxy(_) => {
+            "REDMINE_URL is http: the introspection and upstream client secrets, authorization codes, and each request's bearer token are sent to Redmine unencrypted"
+        }
+    }
 }
 
 impl Config {
@@ -1843,6 +2516,11 @@ impl Config {
     /// Returns a [`ConfigError`] describing exactly which variable is
     /// missing, invalid, or conflicting.
     pub fn from_map(vars: &EnvMap, kind: TransportKind) -> Result<Self, ConfigError> {
+        // Before any parsing, so an empty recognised name is reported
+        // even when parsing then refuses to boot.
+        for warning in empty_value_warnings(vars) {
+            tracing::warn!("{warning}");
+        }
         let redmine = parse_redmine(vars)?;
         // Parsed ahead of `auth`: the oauth arm's scope-catalogue gating
         // (D2) needs both already resolved.
@@ -1853,7 +2531,21 @@ impl Config {
             TransportKind::Stdio => TransportConfig::Stdio,
             TransportKind::Http => TransportConfig::Http(Box::new(parse_http(vars)?)),
         };
-
+        let attachments = parse_attachments(vars)?;
+        let custom_fields = parse_custom_fields(vars)?;
+        for warning in recognised_but_unused_warnings(
+            vars,
+            &auth,
+            &transport,
+            read_only,
+            &attachments,
+            &custom_fields,
+        ) {
+            tracing::warn!("{warning}");
+        }
+        if redmine.url.scheme() == "http" {
+            tracing::warn!("{}", http_credential_warning(&auth));
+        }
         if let (TransportConfig::Http(http), AuthMode::Legacy { .. }) = (&transport, &auth)
             && !http.bind.ip().is_loopback()
         {
@@ -1892,7 +2584,7 @@ impl Config {
             transport,
             read_only,
             plugins,
-            attachments: parse_attachments(vars)?,
+            attachments,
             max_response_items: positive_usize(
                 vars,
                 "REDMINE_MCP_MAX_RESPONSE_ITEMS",
@@ -1904,7 +2596,7 @@ impl Config {
                 DEFAULT_MAX_RESPONSE_BYTES,
             )?,
             schema_dialect: parse_schema_dialect(vars)?,
-            custom_fields: parse_custom_fields(vars)?,
+            custom_fields,
             log_format: parse_log_format(vars)?,
         })
     }
@@ -2021,6 +2713,16 @@ impl Config {
             "redmine": {
                 "url_host": self.redmine.url.host_str(),
                 "ssl_verify": self.redmine.ssl_verify,
+                "ssl_cert_configured": self.redmine.ssl_cert_pem.is_some(),
+                "ssl_client_cert_configured": self.redmine.ssl_client_cert_pem.is_some(),
+            },
+            "legacy_credential": match &self.auth {
+                AuthMode::Legacy { credential } => Some(match credential {
+                    Credential::ApiKey(_) => "api_key",
+                    Credential::Basic { .. } => "username_password",
+                    Credential::Bearer(_) => "bearer",
+                }),
+                _ => None,
             },
             "redmine_version": self.redmine.version.map(|v| v.to_string()),
             "auth_mode": self.auth_mode_label(),
@@ -2051,6 +2753,58 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
             .collect()
+    }
+
+    /// Run `f` under a WARN-level subscriber and return its result plus
+    /// everything it logged.
+    fn capture_warnings<T>(f: impl FnOnce() -> T) -> (T, String) {
+        #[derive(Clone, Default)]
+        struct SharedBuf(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for SharedBuf {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SharedBuf {
+            type Writer = Self;
+            fn make_writer(&'a self) -> Self::Writer {
+                self.clone()
+            }
+        }
+
+        let buf = SharedBuf::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(buf.clone())
+            .with_max_level(tracing::Level::WARN)
+            .without_time()
+            .finish();
+        let guard = tracing::subscriber::set_default(subscriber);
+        let result = f();
+        drop(guard);
+        let captured = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        (result, captured)
+    }
+
+    /// The recognised-but-unused warnings for a config that parses,
+    /// joined for substring assertions. Pure-message assertions, not
+    /// tracing capture: callsite interest is process-global, so
+    /// captured warnings race under parallel tests.
+    fn unused_warnings(vars: &EnvMap, kind: TransportKind) -> String {
+        let config = Config::from_map(vars, kind).expect("should be valid");
+        let mut warnings = empty_value_warnings(vars);
+        warnings.extend(recognised_but_unused_warnings(
+            vars,
+            &config.auth,
+            &config.transport,
+            config.read_only,
+            &config.attachments,
+            &config.custom_fields,
+        ));
+        warnings.join("\n")
     }
 
     fn valid_legacy() -> EnvMap {
@@ -2530,39 +3284,14 @@ mod tests {
 
     #[test]
     fn scope_enforcement_off_is_accepted_and_logs_a_warning() {
-        #[derive(Clone, Default)]
-        struct SharedBuf(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-        impl std::io::Write for SharedBuf {
-            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-                self.0.lock().unwrap().extend_from_slice(buf);
-                Ok(buf.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SharedBuf {
-            type Writer = Self;
-            fn make_writer(&'a self) -> Self::Writer {
-                self.clone()
-            }
-        }
-
-        let buf = SharedBuf::default();
-        let subscriber = tracing_subscriber::fmt()
-            .with_writer(buf.clone())
-            .with_max_level(tracing::Level::WARN)
-            .without_time()
-            .finish();
-        let guard = tracing::subscriber::set_default(subscriber);
-
         let mut vars = valid_oauth();
         vars.insert(
             "REDMINE_OAUTH_SCOPE_ENFORCEMENT".to_string(),
             "off".to_string(),
         );
-        let config = Config::from_map(&vars, TransportKind::Http).expect("should be valid");
-        drop(guard);
+        let (config, captured) = capture_warnings(|| {
+            Config::from_map(&vars, TransportKind::Http).expect("should be valid")
+        });
 
         let AuthMode::OAuth(oauth) = &config.auth else {
             panic!("expected oauth mode");
@@ -2572,7 +3301,6 @@ mod tests {
             config.redacted_summary()["oauth"]["scope_enforcement"],
             false
         );
-        let captured = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
         assert!(captured.contains("REDMINE_OAUTH_SCOPE_ENFORCEMENT=off"));
     }
 
@@ -2795,43 +3523,29 @@ mod tests {
 
     #[test]
     fn oauth_proxy_jwt_signing_key_is_accepted_and_warns() {
-        #[derive(Clone, Default)]
-        struct SharedBuf(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-        impl std::io::Write for SharedBuf {
-            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-                self.0.lock().unwrap().extend_from_slice(buf);
-                Ok(buf.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SharedBuf {
-            type Writer = Self;
-            fn make_writer(&'a self) -> Self::Writer {
-                self.clone()
-            }
-        }
-
-        let buf = SharedBuf::default();
-        let subscriber = tracing_subscriber::fmt()
-            .with_writer(buf.clone())
-            .with_max_level(tracing::Level::WARN)
-            .without_time()
-            .finish();
-        let guard = tracing::subscriber::set_default(subscriber);
-
         let mut vars = valid_oauth_proxy();
         vars.insert(
             "REDMINE_MCP_JWT_SIGNING_KEY".to_string(),
             "unused-value".to_string(),
         );
         let config = Config::from_map(&vars, TransportKind::Http).expect("should be valid");
-        drop(guard);
+        let captured = unused_warnings(&vars, TransportKind::Http);
 
         assert_eq!(config.auth_mode_label(), "oauth-proxy");
-        let captured = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
         assert!(captured.contains("REDMINE_MCP_JWT_SIGNING_KEY"));
+        assert!(!captured.contains("unused-value"));
+    }
+
+    #[test]
+    fn jwt_signing_key_outside_oauth_proxy_warns_instead_of_silent_no_op() {
+        let mut vars = valid_legacy();
+        vars.insert(
+            "REDMINE_MCP_JWT_SIGNING_KEY".to_string(),
+            "unused-value".to_string(),
+        );
+        let captured = unused_warnings(&vars, TransportKind::Stdio);
+        assert!(captured.contains("REDMINE_MCP_JWT_SIGNING_KEY"));
+        assert!(!captured.contains("unused-value"));
     }
 
     #[test]
@@ -2869,6 +3583,1061 @@ mod tests {
         vars.insert("REDMINE_SSL_VERIFY".to_string(), "false".to_string());
         let config = Config::from_map(&vars, TransportKind::Stdio).expect("should be valid");
         assert!(!config.redmine.ssl_verify);
+    }
+
+    fn cert_fixture(name: &str) -> String {
+        // The redmine-client crate's throwaway TLS fixtures; see
+        // crates/redmine-client/tests/certs/README.md.
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../redmine-client/tests/certs")
+            .join(name)
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    #[test]
+    fn username_password_pair_is_the_legacy_credential() {
+        let vars = map(&[
+            ("REDMINE_URL", "https://redmine.example.com"),
+            ("REDMINE_USERNAME", "alice"),
+            ("REDMINE_PASSWORD", "hunter2-secret"),
+        ]);
+        let config = Config::from_map(&vars, TransportKind::Stdio).expect("should be valid");
+        let AuthMode::Legacy { credential } = &config.auth else {
+            panic!("expected legacy mode");
+        };
+        assert!(matches!(credential, Credential::Basic { user, .. } if user == "alice"));
+        let summary = config.redacted_summary();
+        assert_eq!(summary["legacy_credential"], "username_password");
+        assert!(!summary.to_string().contains("hunter2-secret"));
+        assert!(!format!("{config:?}").contains("hunter2-secret"));
+    }
+
+    #[test]
+    fn username_without_password_is_missing() {
+        let vars = map(&[
+            ("REDMINE_URL", "https://redmine.example.com"),
+            ("REDMINE_USERNAME", "alice"),
+        ]);
+        let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+        assert!(matches!(
+            err,
+            ConfigError::Missing {
+                var: "REDMINE_PASSWORD",
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn password_without_username_is_missing() {
+        let vars = map(&[
+            ("REDMINE_URL", "https://redmine.example.com"),
+            ("REDMINE_PASSWORD", "hunter2-secret"),
+        ]);
+        let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+        assert!(matches!(
+            err,
+            ConfigError::Missing {
+                var: "REDMINE_USERNAME",
+                ..
+            }
+        ));
+        assert!(!format!("{err}").contains("hunter2-secret"));
+    }
+
+    #[test]
+    fn api_key_and_username_password_together_is_conflict() {
+        let mut vars = valid_legacy();
+        vars.insert("REDMINE_USERNAME".to_string(), "alice".to_string());
+        vars.insert("REDMINE_PASSWORD".to_string(), "hunter2-secret".to_string());
+        let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+        assert!(matches!(err, ConfigError::Conflict { .. }));
+        assert!(!format!("{err}").contains("hunter2-secret"));
+        assert!(!format!("{err}").contains("test-key"));
+    }
+
+    #[test]
+    fn username_with_colon_is_invalid() {
+        let vars = map(&[
+            ("REDMINE_URL", "https://redmine.example.com"),
+            ("REDMINE_USERNAME", "alice:bob"),
+            ("REDMINE_PASSWORD", "hunter2-secret"),
+        ]);
+        let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+        assert!(matches!(
+            err,
+            ConfigError::Invalid {
+                var: "REDMINE_USERNAME",
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn username_password_outside_legacy_warns_instead_of_silent_no_op() {
+        let mut vars = valid_oauth();
+        vars.insert("REDMINE_USERNAME".to_string(), "alice".to_string());
+        vars.insert("REDMINE_PASSWORD".to_string(), "hunter2-secret".to_string());
+        vars.insert("REDMINE_API_KEY".to_string(), "test-key".to_string());
+        let captured = unused_warnings(&vars, TransportKind::Http);
+        assert!(captured.contains("REDMINE_USERNAME is set but unused"));
+        assert!(captured.contains("REDMINE_API_KEY"));
+        assert!(!captured.contains("hunter2-secret"));
+        assert!(!captured.contains("test-key"));
+    }
+
+    #[test]
+    fn ssl_cert_and_client_cert_files_are_read_and_applied() {
+        let mut vars = valid_legacy();
+        vars.insert("REDMINE_SSL_CERT".to_string(), cert_fixture("ca.pem"));
+        vars.insert(
+            "REDMINE_SSL_CLIENT_CERT".to_string(),
+            cert_fixture("client_identity.pem"),
+        );
+        let config = Config::from_map(&vars, TransportKind::Stdio).expect("should be valid");
+        assert!(config.redmine.ssl_cert_pem.is_some());
+        assert!(config.redmine.ssl_client_cert_pem.is_some());
+        let summary = config.redacted_summary();
+        assert_eq!(summary["redmine"]["ssl_cert_configured"], true);
+        assert_eq!(summary["redmine"]["ssl_client_cert_configured"], true);
+        // The client identity holds a private key: neither Debug nor the
+        // summary may render PEM material.
+        assert!(!format!("{config:?}").contains("PRIVATE KEY"));
+        assert!(!summary.to_string().contains("PRIVATE KEY"));
+        let builder = config
+            .redmine
+            .apply_tls_options(RedmineClientBuilder::new(config.redmine.url.clone()))
+            .expect("TLS options should apply");
+        assert!(builder.build().is_ok());
+    }
+
+    #[test]
+    fn ssl_cert_missing_file_is_invalid() {
+        let mut vars = valid_legacy();
+        vars.insert(
+            "REDMINE_SSL_CERT".to_string(),
+            "/nonexistent/ca.pem".to_string(),
+        );
+        let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+        assert!(matches!(
+            err,
+            ConfigError::Invalid {
+                var: "REDMINE_SSL_CERT",
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn ssl_client_cert_missing_file_is_invalid() {
+        let mut vars = valid_legacy();
+        vars.insert(
+            "REDMINE_SSL_CLIENT_CERT".to_string(),
+            "/nonexistent/client.pem".to_string(),
+        );
+        let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+        assert!(matches!(
+            err,
+            ConfigError::Invalid {
+                var: "REDMINE_SSL_CLIENT_CERT",
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn ssl_cert_garbage_file_is_invalid() {
+        let path = std::env::temp_dir().join(format!(
+            "ruprogress-mcp-test-garbage-cert-{}",
+            std::process::id()
+        ));
+        std::fs::write(&path, "this is not a PEM certificate").expect("write temp file");
+        let mut vars = valid_legacy();
+        vars.insert(
+            "REDMINE_SSL_CERT".to_string(),
+            path.to_string_lossy().into_owned(),
+        );
+        let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+        std::fs::remove_file(&path).ok();
+        assert!(matches!(
+            err,
+            ConfigError::Invalid {
+                var: "REDMINE_SSL_CERT",
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn ssl_client_cert_without_key_is_invalid() {
+        // A certificate alone is not an mTLS identity.
+        let mut vars = valid_legacy();
+        vars.insert(
+            "REDMINE_SSL_CLIENT_CERT".to_string(),
+            cert_fixture("ca.pem"),
+        );
+        let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+        assert!(matches!(
+            err,
+            ConfigError::Invalid {
+                var: "REDMINE_SSL_CLIENT_CERT",
+                ..
+            }
+        ));
+    }
+
+    fn tls_config(scheme: &str, verify: bool, ca: bool, client: bool) -> RedmineConfig {
+        RedmineConfig {
+            url: format!("{scheme}://redmine.example.com").parse().unwrap(),
+            ssl_verify: verify,
+            ssl_cert_pem: ca.then(Vec::new),
+            ssl_client_cert_pem: client.then(Vec::new),
+            version: None,
+        }
+    }
+
+    #[test]
+    fn ssl_certs_on_http_url_warn_instead_of_silent_no_op() {
+        let warnings = tls_warnings(&tls_config("http", true, true, false), false).join("\n");
+        assert!(warnings.contains("REDMINE_SSL_CERT is set but REDMINE_URL is http"));
+    }
+
+    #[test]
+    fn ssl_cert_with_verify_false_warns_instead_of_silent_no_op() {
+        let warnings = tls_warnings(&tls_config("https", false, true, false), true).join("\n");
+        assert!(warnings.contains("REDMINE_SSL_CERT"));
+        assert!(warnings.contains("REDMINE_SSL_VERIFY=false"));
+    }
+
+    #[test]
+    fn fastmcp_home_warns_instead_of_silent_no_op() {
+        let mut vars = valid_legacy();
+        vars.insert("FASTMCP_HOME".to_string(), "/some/state/dir".to_string());
+        let captured = unused_warnings(&vars, TransportKind::Stdio);
+        assert!(captured.contains("FASTMCP_HOME"));
+        assert!(!captured.contains("/some/state/dir"));
+    }
+
+    fn temp_file(name: &str, contents: &[u8]) -> String {
+        let path =
+            std::env::temp_dir().join(format!("ruprogress-mcp-test-{name}-{}", std::process::id()));
+        std::fs::write(&path, contents).expect("write temp file");
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn username_with_control_character_is_invalid() {
+        for user in ["alice\tbob", "alice\nbob", "alice\u{7f}"] {
+            let vars = map(&[
+                ("REDMINE_URL", "https://redmine.example.com"),
+                ("REDMINE_USERNAME", user),
+                ("REDMINE_PASSWORD", "hunter2-secret"),
+            ]);
+            let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    ConfigError::Invalid {
+                        var: "REDMINE_USERNAME",
+                        ..
+                    }
+                ),
+                "{user:?}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn password_file_is_the_legacy_credential() {
+        let path = temp_file("password", b"file-password\n");
+        let mut vars = map(&[
+            ("REDMINE_URL", "https://redmine.example.com"),
+            ("REDMINE_USERNAME", "alice"),
+        ]);
+        vars.insert("REDMINE_PASSWORD_FILE".to_string(), path.clone());
+        let config = Config::from_map(&vars, TransportKind::Stdio).expect("should be valid");
+        assert!(matches!(config.auth, AuthMode::Legacy { .. }));
+        assert_eq!(
+            config.redacted_summary()["legacy_credential"],
+            "username_password"
+        );
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn password_and_password_file_together_is_conflict() {
+        let path = temp_file("password-conflict", b"file-password\n");
+        let mut vars = map(&[
+            ("REDMINE_URL", "https://redmine.example.com"),
+            ("REDMINE_USERNAME", "alice"),
+            ("REDMINE_PASSWORD", "hunter2-secret"),
+        ]);
+        vars.insert("REDMINE_PASSWORD_FILE".to_string(), path.clone());
+        let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+        std::fs::remove_file(&path).ok();
+        assert!(matches!(err, ConfigError::Conflict { .. }), "{err:?}");
+        assert!(!format!("{err}").contains("hunter2-secret"));
+        assert!(!format!("{err}").contains("file-password"));
+    }
+
+    #[test]
+    fn empty_secret_file_is_invalid_for_every_secret() {
+        // The shared secret() root: every *_FILE secret rejects a file
+        // that is empty once the one trailing newline is trimmed,
+        // instead of booting with an empty credential.
+        for (var, contents) in [
+            ("REDMINE_API_KEY", &b""[..]),
+            ("REDMINE_PASSWORD", &b"\n"[..]),
+            ("REDMINE_INTROSPECT_CLIENT_SECRET", &b"\r\n"[..]),
+            ("REDMINE_OAUTH_CLIENT_SECRET", &b""[..]),
+        ] {
+            let path = temp_file(&format!("empty-{var}"), contents);
+            let vars = map(&[(&format!("{var}_FILE"), &path)]);
+            let err = secret(&vars, var).unwrap_err();
+            std::fs::remove_file(&path).ok();
+            assert!(
+                matches!(err, ConfigError::Invalid { var: v, .. } if v == var),
+                "{var}: {err:?}"
+            );
+            assert!(format!("{err}").contains("empty"), "{var}: {err}");
+        }
+        // And through the full config path, not only the helper.
+        let path = temp_file("empty-password-config", b"\n");
+        let mut vars = map(&[
+            ("REDMINE_URL", "https://redmine.example.com"),
+            ("REDMINE_USERNAME", "alice"),
+        ]);
+        vars.insert("REDMINE_PASSWORD_FILE".to_string(), path.clone());
+        let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+        std::fs::remove_file(&path).ok();
+        assert!(matches!(
+            err,
+            ConfigError::Invalid {
+                var: "REDMINE_PASSWORD",
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn credential_conflict_and_missing_messages_have_no_literal_space_runs() {
+        let mut vars = valid_legacy();
+        vars.insert("REDMINE_USERNAME".to_string(), "alice".to_string());
+        vars.insert("REDMINE_PASSWORD".to_string(), "hunter2-secret".to_string());
+        let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+        assert!(!format!("{err}").contains("  "), "{err}");
+
+        let vars = map(&[("REDMINE_URL", "https://redmine.example.com")]);
+        let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+        assert!(!format!("{err}").contains("  "), "{err}");
+    }
+
+    #[test]
+    fn operator_message_literals_have_no_space_runs() {
+        // A line-continuation indent left inside a plain literal
+        // renders as a run of spaces in the operator-facing message
+        // (the ATTACHMENTS_DIR blank error shipped 23). Scan every
+        // production string literal in the files carrying operator
+        // messages in this package — config errors here, and the
+        // log-filter and payload-floor warnings in main.rs: rendered
+        // content (continuations and escapes resolved) must not
+        // contain a double space.
+        for (file, source) in [
+            ("config.rs", include_str!("config.rs")),
+            ("main.rs", include_str!("main.rs")),
+        ] {
+            let production = source
+                .split("#[cfg(test)]")
+                .next()
+                .expect("production part");
+            let mut chars = production.chars().peekable();
+            while let Some(c) = chars.next() {
+                if c == '/' && chars.peek() == Some(&'/') {
+                    for c in chars.by_ref() {
+                        if c == '\n' {
+                            break;
+                        }
+                    }
+                } else if c == '"' {
+                    let mut content = String::new();
+                    while let Some(c) = chars.next() {
+                        match c {
+                            '"' => break,
+                            '\\' if chars.peek() == Some(&'\n') => {
+                                // Line continuation: the newline and
+                                // the next line's indent are not
+                                // content.
+                                chars.next();
+                                while chars.peek().is_some_and(|c| c.is_whitespace()) {
+                                    chars.next();
+                                }
+                            }
+                            '\\' => {
+                                // An escaped character is one rendered
+                                // character, never a space run.
+                                chars.next();
+                                content.push('x');
+                            }
+                            c => content.push(c),
+                        }
+                    }
+                    assert!(
+                        !content.contains("  "),
+                        "space run in {file} string literal: {content:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    fn identity_parts() -> (String, String) {
+        let identity =
+            std::fs::read_to_string(cert_fixture("client_identity.pem")).expect("fixture");
+        let split = identity
+            .find("-----BEGIN PRIVATE KEY-----")
+            .expect("key block");
+        (identity[..split].to_string(), identity[split..].to_string())
+    }
+
+    #[test]
+    fn ssl_client_cert_with_mismatched_key_is_invalid() {
+        // The CA certificate paired with the client's unrelated key:
+        // parseable PEM, but no TLS handshake could ever use it.
+        let ca = std::fs::read_to_string(cert_fixture("ca.pem")).expect("fixture");
+        let (_, key) = identity_parts();
+        let path = temp_file("mismatched-identity", format!("{ca}{key}").as_bytes());
+        let mut vars = valid_legacy();
+        vars.insert("REDMINE_SSL_CLIENT_CERT".to_string(), path.clone());
+        let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+        std::fs::remove_file(&path).ok();
+        assert!(
+            matches!(
+                err,
+                ConfigError::Invalid {
+                    var: "REDMINE_SSL_CLIENT_CERT",
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+        assert!(format!("{err}").contains("REDMINE_SSL_CLIENT_CERT"));
+    }
+
+    #[test]
+    fn ssl_client_cert_with_two_keys_or_two_certs_is_invalid() {
+        let (cert, key) = identity_parts();
+        for (name, contents) in [
+            ("two-keys", format!("{cert}{key}{key}")),
+            ("two-certs", format!("{cert}{cert}{key}")),
+            ("key-only", key.clone()),
+        ] {
+            let path = temp_file(name, contents.as_bytes());
+            let mut vars = valid_legacy();
+            vars.insert("REDMINE_SSL_CLIENT_CERT".to_string(), path.clone());
+            let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+            std::fs::remove_file(&path).ok();
+            assert!(
+                matches!(
+                    err,
+                    ConfigError::Invalid {
+                        var: "REDMINE_SSL_CLIENT_CERT",
+                        ..
+                    }
+                ),
+                "{name}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ssl_cert_bundle_containing_a_private_key_is_invalid() {
+        let (cert, key) = identity_parts();
+        let path = temp_file("ca-with-key", format!("{cert}{key}").as_bytes());
+        let mut vars = valid_legacy();
+        vars.insert("REDMINE_SSL_CERT".to_string(), path.clone());
+        let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+        std::fs::remove_file(&path).ok();
+        assert!(
+            matches!(
+                err,
+                ConfigError::Invalid {
+                    var: "REDMINE_SSL_CERT",
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn ssl_pem_file_over_one_mib_is_invalid() {
+        let oversize = vec![b'A'; usize::try_from(MAX_PEM_FILE_BYTES).unwrap() + 1];
+        for var in ["REDMINE_SSL_CERT", "REDMINE_SSL_CLIENT_CERT"] {
+            let path = temp_file(&format!("oversize-{var}"), &oversize);
+            let mut vars = valid_legacy();
+            vars.insert(var.to_string(), path.clone());
+            let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+            std::fs::remove_file(&path).ok();
+            assert!(
+                matches!(err, ConfigError::Invalid { var: v, .. } if v == var),
+                "{var}: {err:?}"
+            );
+            assert!(format!("{err}").contains("larger"), "{var}: {err}");
+        }
+    }
+
+    #[test]
+    fn ssl_client_cert_only_on_http_url_warns() {
+        let warnings = tls_warnings(&tls_config("http", true, false, true), false).join("\n");
+        assert!(warnings.contains("REDMINE_SSL_CLIENT_CERT is set but REDMINE_URL is http"));
+        assert!(!warnings.contains("REDMINE_SSL_CERT is set"));
+    }
+
+    #[test]
+    fn ssl_verify_set_on_http_url_warns_as_no_op() {
+        for verify in [true, false] {
+            let warnings = tls_warnings(&tls_config("http", verify, false, false), true).join("\n");
+            assert!(
+                warnings.contains("REDMINE_SSL_VERIFY is set but REDMINE_URL is http"),
+                "{verify}: {warnings}"
+            );
+            assert!(
+                !warnings.contains("verification is disabled"),
+                "{verify}: {warnings}"
+            );
+        }
+        // Unset on http, and set-true on https, stay quiet.
+        assert_eq!(
+            tls_warnings(&tls_config("http", true, false, false), false),
+            Vec::<&str>::new()
+        );
+        assert_eq!(
+            tls_warnings(&tls_config("https", true, true, true), true),
+            Vec::<&str>::new()
+        );
+    }
+
+    #[test]
+    fn http_redmine_url_warns_credentials_unencrypted_in_every_mode() {
+        let per_user = map(&[
+            ("REDMINE_URL", "http://redmine.example.com"),
+            ("REDMINE_AUTH_MODE", "legacy-per-user"),
+            ("REDMINE_PER_USER_TRUST_PROXY", "true"),
+        ]);
+        for (vars, kind, needle) in [
+            (valid_legacy(), TransportKind::Stdio, "legacy credential"),
+            (per_user, TransportKind::Http, "per-user API key"),
+            (
+                valid_oauth(),
+                TransportKind::Http,
+                "introspection client secret",
+            ),
+            (
+                valid_oauth_proxy(),
+                TransportKind::Http,
+                "upstream client secrets",
+            ),
+        ] {
+            let config = Config::from_map(&vars, kind).expect("should be valid");
+            let warning = http_credential_warning(&config.auth);
+            assert!(warning.contains("REDMINE_URL is http"), "{warning}");
+            assert!(warning.contains(needle), "{needle}: {warning}");
+            assert!(warning.contains("unencrypted"), "{warning}");
+            assert!(!warning.contains("  "), "{warning}");
+        }
+    }
+
+    #[test]
+    fn mode_gated_names_warn_when_set_where_they_cannot_take_effect() {
+        // oauth mode: oauth-proxy-only and legacy-per-user-only names.
+        let mut vars = valid_oauth();
+        for (name, value) in [
+            ("REDMINE_OAUTH_CLIENT_ID", "upstream"),
+            ("REDMINE_OAUTH_CLIENT_SECRET", "upstream-secret"),
+            ("REDMINE_MCP_ALLOWED_CLIENT_REDIRECT_URIS", "*"),
+            ("REDMINE_PER_USER_AUDIT_IDENTITY", "true"),
+            ("REDMINE_PER_USER_TRUST_PROXY", "true"),
+        ] {
+            vars.insert(name.to_string(), value.to_string());
+        }
+        let captured = unused_warnings(&vars, TransportKind::Http);
+        for name in [
+            "REDMINE_OAUTH_CLIENT_ID",
+            "REDMINE_OAUTH_CLIENT_SECRET",
+            "REDMINE_MCP_ALLOWED_CLIENT_REDIRECT_URIS",
+            "REDMINE_PER_USER_AUDIT_IDENTITY",
+            "REDMINE_PER_USER_TRUST_PROXY",
+        ] {
+            assert!(
+                captured.contains(&format!("{name} is set but unused")),
+                "{name}: {captured}"
+            );
+        }
+        assert!(!captured.contains("upstream-secret"), "{captured}");
+    }
+
+    #[test]
+    fn oauth_and_http_names_warn_in_legacy_stdio() {
+        let mut vars = valid_legacy();
+        for (name, value) in [
+            ("REDMINE_OAUTH_CLIENT_SECRET", "upstream-secret"),
+            ("REDMINE_INTROSPECT_CLIENT_ID", "introspect"),
+            ("REDMINE_INTROSPECT_CLIENT_SECRET", "introspect-secret"),
+            ("REDMINE_MCP_BASE_URL", "http://localhost:3040"),
+            ("REDMINE_OAUTH_TOKEN_CACHE_TTL_SECONDS", "60"),
+            ("REDMINE_OAUTH_DISCOVERY_AS", "self"),
+            ("REDMINE_MCP_SCOPES", "view_issues"),
+            ("REDMINE_OAUTH_SCOPE_ENFORCEMENT", "off"),
+            ("REDMINE_PER_USER_TRUST_PROXY", "true"),
+            ("REDMINE_PER_USER_AUDIT_IDENTITY", "true"),
+            ("SERVER_HOST", "127.0.0.1"),
+            ("SERVER_PORT", "9000"),
+            ("PUBLIC_HOST", "mcp.example.com"),
+            ("PUBLIC_PORT", "443"),
+            ("PUBLIC_SCHEME", "https"),
+            ("FASTMCP_STREAMABLE_HTTP_PATH", "/mcp"),
+            ("REDMINE_MCP_ALLOWED_HOSTS", "mcp.example.com"),
+            ("REDMINE_MCP_ALLOWED_ORIGINS", "https://app.example.com"),
+            ("REDMINE_MCP_MAX_REQUEST_BODY_BYTES", "4194304"),
+            ("HEALTH_INTROSPECTION_TTL_SECONDS", "30"),
+            ("REDMINE_MCP_RATE_LIMIT_ENABLED", "true"),
+            ("REDMINE_MCP_RATE_LIMIT_RPS", "10"),
+            ("REDMINE_MCP_RATE_LIMIT_BURST", "40"),
+            ("REDMINE_MCP_RATE_LIMIT_AUTH_RPS", "1"),
+            ("REDMINE_MCP_RATE_LIMIT_AUTH_BURST", "10"),
+            ("REDMINE_MCP_RATE_LIMIT_MAX_KEYS", "10000"),
+            ("REDMINE_MCP_ALLOW_UNAUTHENTICATED_NETWORK", "true"),
+        ] {
+            vars.insert(name.to_string(), value.to_string());
+        }
+        let captured = unused_warnings(&vars, TransportKind::Stdio);
+        for name in vars.keys() {
+            if name == "REDMINE_URL" || name == "REDMINE_API_KEY" {
+                continue;
+            }
+            assert!(
+                captured.contains(&format!("{name} is set but unused")),
+                "{name}: {captured}"
+            );
+        }
+        assert!(!captured.contains("upstream-secret"), "{captured}");
+        assert!(!captured.contains("introspect-secret"), "{captured}");
+    }
+
+    #[test]
+    fn http_names_that_qualify_nothing_warn_on_http() {
+        // Strict rate-limit class outside oauth-proxy, the network
+        // attestation on a loopback legacy bind, and PUBLIC_PORT /
+        // PUBLIC_SCHEME with no PUBLIC_HOST to qualify (explicit
+        // allowed-hosts, so the derived-allowlist Conflict never runs).
+        let mut vars = valid_legacy();
+        for (name, value) in [
+            ("REDMINE_MCP_RATE_LIMIT_AUTH_RPS", "1"),
+            ("REDMINE_MCP_RATE_LIMIT_AUTH_BURST", "10"),
+            ("REDMINE_MCP_ALLOW_UNAUTHENTICATED_NETWORK", "true"),
+            ("REDMINE_MCP_ALLOWED_HOSTS", "mcp.example.com"),
+            ("PUBLIC_PORT", "443"),
+            ("PUBLIC_SCHEME", "https"),
+        ] {
+            vars.insert(name.to_string(), value.to_string());
+        }
+        let captured = unused_warnings(&vars, TransportKind::Http);
+        for name in [
+            "REDMINE_MCP_RATE_LIMIT_AUTH_RPS",
+            "REDMINE_MCP_RATE_LIMIT_AUTH_BURST",
+            "REDMINE_MCP_ALLOW_UNAUTHENTICATED_NETWORK",
+            "PUBLIC_PORT",
+            "PUBLIC_SCHEME",
+        ] {
+            assert!(
+                captured.contains(&format!("{name} is set but unused")),
+                "{name}: {captured}"
+            );
+        }
+        assert!(
+            !captured.contains("REDMINE_MCP_ALLOWED_HOSTS is set but unused"),
+            "{captured}"
+        );
+    }
+
+    #[test]
+    fn empty_recognised_values_warn_instead_of_silent_unset() {
+        let mut vars = valid_legacy();
+        for name in [
+            "FASTMCP_HOME",
+            "REDMINE_SSL_CERT",
+            "REDMINE_MCP_JWT_SIGNING_KEY_FILE",
+            "REDMINE_OAUTH_CLIENT_ID",
+        ] {
+            vars.insert(name.to_string(), String::new());
+        }
+        let captured = unused_warnings(&vars, TransportKind::Stdio);
+        // An empty value warns as empty (emitted before parsing, so it
+        // is named even when the boot then refuses); the unused
+        // warning does not repeat it.
+        for name in [
+            "FASTMCP_HOME",
+            "REDMINE_MCP_JWT_SIGNING_KEY_FILE",
+            "REDMINE_OAUTH_CLIENT_ID",
+        ] {
+            assert!(
+                captured.contains(&format!("{name} is set but empty")),
+                "{name}: {captured}"
+            );
+            assert!(
+                !captured.contains(&format!("{name} is set but unused")),
+                "{name}: {captured}"
+            );
+        }
+        assert!(
+            captured.contains("REDMINE_SSL_CERT is set but empty"),
+            "{captured}"
+        );
+
+        let mut vars = valid_legacy();
+        vars.insert("SERVER_PORT".to_string(), String::new());
+        let captured = unused_warnings(&vars, TransportKind::Http);
+        assert!(
+            captured.contains("SERVER_PORT is set but empty"),
+            "{captured}"
+        );
+    }
+
+    #[test]
+    fn ssl_cert_bundle_rejects_any_private_key_label() {
+        // The suffix rule, not an enumerated prefix list: openssl's
+        // PKCS#8 `ENCRYPTED PRIVATE KEY`, `DSA`, an arbitrary future
+        // prefix, and a non-canonical lowercase framing the PEM
+        // parser would ignore all refuse as a CA bundle.
+        let (cert, key) = identity_parts();
+        for label in [
+            "ENCRYPTED PRIVATE KEY",
+            "DSA PRIVATE KEY",
+            "FUTURE PRIVATE KEY",
+            "private key",
+        ] {
+            let relabelled = key.replace("PRIVATE KEY", label);
+            let path = temp_file(
+                &format!("ca-with-{label}"),
+                format!("{cert}{relabelled}").as_bytes(),
+            );
+            let mut vars = valid_legacy();
+            vars.insert("REDMINE_SSL_CERT".to_string(), path.clone());
+            let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+            std::fs::remove_file(&path).ok();
+            assert!(
+                matches!(
+                    err,
+                    ConfigError::Invalid {
+                        var: "REDMINE_SSL_CERT",
+                        ..
+                    }
+                ),
+                "{label}: {err:?}"
+            );
+        }
+        // The identity side of the same label: an encrypted key is
+        // counted as the one key, then refused because it cannot be
+        // used for TLS client authentication.
+        let relabelled = key.replace("PRIVATE KEY", "ENCRYPTED PRIVATE KEY");
+        let path = temp_file(
+            "encrypted-identity",
+            format!("{cert}{relabelled}").as_bytes(),
+        );
+        let mut vars = valid_legacy();
+        vars.insert("REDMINE_SSL_CLIENT_CERT".to_string(), path.clone());
+        let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+        std::fs::remove_file(&path).ok();
+        assert!(
+            matches!(
+                err,
+                ConfigError::Invalid {
+                    var: "REDMINE_SSL_CLIENT_CERT",
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn boolean_gated_off_names_warn_instead_of_silent_no_op() {
+        // Rate-limit parameters with the limiter disabled.
+        let mut vars = valid_legacy();
+        for (name, value) in [
+            ("REDMINE_MCP_RATE_LIMIT_ENABLED", "false"),
+            ("REDMINE_MCP_RATE_LIMIT_RPS", "5"),
+            ("REDMINE_MCP_RATE_LIMIT_BURST", "9"),
+            ("REDMINE_MCP_RATE_LIMIT_AUTH_RPS", "2"),
+            ("REDMINE_MCP_RATE_LIMIT_AUTH_BURST", "4"),
+            ("REDMINE_MCP_RATE_LIMIT_MAX_KEYS", "7"),
+        ] {
+            vars.insert(name.to_string(), value.to_string());
+        }
+        let captured = unused_warnings(&vars, TransportKind::Http);
+        for name in [
+            "REDMINE_MCP_RATE_LIMIT_RPS",
+            "REDMINE_MCP_RATE_LIMIT_BURST",
+            "REDMINE_MCP_RATE_LIMIT_AUTH_RPS",
+            "REDMINE_MCP_RATE_LIMIT_AUTH_BURST",
+            "REDMINE_MCP_RATE_LIMIT_MAX_KEYS",
+        ] {
+            assert!(
+                captured.contains(&format!("{name} is set but unused")),
+                "{name}: {captured}"
+            );
+        }
+        assert!(captured.contains("RATE_LIMIT_ENABLED=false"), "{captured}");
+
+        // Cleanup interval with the sweeper disabled; expiry still
+        // applies on lookup, so it does not warn.
+        let mut vars = valid_legacy();
+        vars.insert("AUTO_CLEANUP_ENABLED".to_string(), "false".to_string());
+        vars.insert("CLEANUP_INTERVAL_MINUTES".to_string(), "99".to_string());
+        vars.insert("ATTACHMENT_EXPIRES_MINUTES".to_string(), "30".to_string());
+        let captured = unused_warnings(&vars, TransportKind::Stdio);
+        assert!(
+            captured.contains("CLEANUP_INTERVAL_MINUTES is set but unused"),
+            "{captured}"
+        );
+        assert!(
+            !captured.contains("ATTACHMENT_EXPIRES_MINUTES is set but unused"),
+            "{captured}"
+        );
+
+        // Write-tool names under read-only mode.
+        let mut vars = valid_legacy();
+        vars.insert("REDMINE_MCP_READ_ONLY".to_string(), "true".to_string());
+        vars.insert(
+            "REDMINE_MCP_UPLOAD_FILE_ROOTS".to_string(),
+            "/srv/uploads".to_string(),
+        );
+        vars.insert(
+            "REDMINE_AUTOFILL_REQUIRED_CUSTOM_FIELDS".to_string(),
+            "true".to_string(),
+        );
+        vars.insert(
+            "REDMINE_REQUIRED_CUSTOM_FIELD_DEFAULTS".to_string(),
+            "{\"Severity\": \"normal\"}".to_string(),
+        );
+        let captured = unused_warnings(&vars, TransportKind::Stdio);
+        for name in [
+            "REDMINE_MCP_UPLOAD_FILE_ROOTS",
+            "REDMINE_AUTOFILL_REQUIRED_CUSTOM_FIELDS",
+            "REDMINE_REQUIRED_CUSTOM_FIELD_DEFAULTS",
+        ] {
+            assert!(
+                captured.contains(&format!("{name} is set but unused")),
+                "{name}: {captured}"
+            );
+        }
+
+        // Defaults with autofill off (the pre-existing precedent,
+        // now in the same warning set).
+        let mut vars = valid_legacy();
+        vars.insert(
+            "REDMINE_REQUIRED_CUSTOM_FIELD_DEFAULTS".to_string(),
+            "{\"Severity\": \"normal\"}".to_string(),
+        );
+        let captured = unused_warnings(&vars, TransportKind::Stdio);
+        assert!(
+            captured.contains("REDMINE_REQUIRED_CUSTOM_FIELD_DEFAULTS is set but unused"),
+            "{captured}"
+        );
+        assert!(captured.contains("AUTOFILL"), "{captured}");
+        assert!(!captured.contains("Severity"), "{captured}");
+    }
+
+    #[test]
+    fn blank_scopes_warn_instead_of_silent_full_set() {
+        for (mut vars, kind) in [
+            (valid_oauth(), TransportKind::Http),
+            (valid_oauth_proxy(), TransportKind::Http),
+        ] {
+            vars.insert("REDMINE_MCP_SCOPES".to_string(), "  ".to_string());
+            let captured = unused_warnings(&vars, kind);
+            assert!(
+                captured.contains("REDMINE_MCP_SCOPES is set but blank"),
+                "{captured}"
+            );
+        }
+    }
+
+    #[test]
+    fn empty_auth_mode_is_named_before_the_legacy_parse_failure() {
+        // Empty AUTH_MODE defaults to legacy; with oauth vars set and
+        // no legacy credential the boot refuses — the empty-value
+        // warning is emitted before parsing, so AUTH_MODE is named
+        // alongside the missing-credential error.
+        let mut vars = valid_oauth();
+        vars.insert("REDMINE_AUTH_MODE".to_string(), String::new());
+        let warnings = empty_value_warnings(&vars).join("\n");
+        assert!(
+            warnings.contains("REDMINE_AUTH_MODE is set but empty"),
+            "{warnings}"
+        );
+        let err = Config::from_map(&vars, TransportKind::Http).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                ConfigError::Missing {
+                    var: "REDMINE_API_KEY",
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn whitespace_only_credential_shapes_are_refused() {
+        // Inline secret, username, client id, attachments dir: a
+        // blank value must not boot as a credential/path that only
+        // fails downstream unnamed.
+        let mut vars = valid_legacy();
+        vars.insert("REDMINE_API_KEY".to_string(), "  ".to_string());
+        let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                ConfigError::Invalid {
+                    var: "REDMINE_API_KEY",
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+
+        let vars = map(&[
+            ("REDMINE_URL", "https://redmine.example.com"),
+            ("REDMINE_USERNAME", " "),
+            ("REDMINE_PASSWORD", "hunter2-secret"),
+        ]);
+        let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                ConfigError::Invalid {
+                    var: "REDMINE_USERNAME",
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+
+        let mut vars = valid_oauth();
+        vars.insert("REDMINE_INTROSPECT_CLIENT_ID".to_string(), " ".to_string());
+        let err = Config::from_map(&vars, TransportKind::Http).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                ConfigError::Missing {
+                    var: "REDMINE_INTROSPECT_CLIENT_ID",
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+
+        let mut vars = valid_legacy();
+        vars.insert("ATTACHMENTS_DIR".to_string(), "  ".to_string());
+        let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                ConfigError::Invalid {
+                    var: "ATTACHMENTS_DIR",
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+        assert!(!format!("{err}").contains("  "), "{err}");
+
+        // Whitespace-only secret file, like the empty one.
+        let path = temp_file("blank-secret-file", b"  \n");
+        let vars = map(&[("REDMINE_API_KEY_FILE", &path)]);
+        let err = secret(&vars, "REDMINE_API_KEY").unwrap_err();
+        std::fs::remove_file(&path).ok();
+        assert!(
+            matches!(
+                err,
+                ConfigError::Invalid {
+                    var: "REDMINE_API_KEY",
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn blank_username_and_upstream_client_id_are_refused_before_pairing() {
+        // Blank username with no password (or beside an API key) is
+        // the same Invalid, not a misleading missing-password or
+        // credential-conflict error: the blank check is shared and
+        // runs before pairing.
+        for vars in [
+            map(&[
+                ("REDMINE_URL", "https://redmine.example.com"),
+                ("REDMINE_USERNAME", " "),
+            ]),
+            map(&[
+                ("REDMINE_URL", "https://redmine.example.com"),
+                ("REDMINE_USERNAME", " "),
+                ("REDMINE_API_KEY", "k"),
+            ]),
+        ] {
+            let err = Config::from_map(&vars, TransportKind::Stdio).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    ConfigError::Invalid {
+                        var: "REDMINE_USERNAME",
+                        ..
+                    }
+                ),
+                "{err:?}"
+            );
+        }
+
+        // Blank upstream client id, with and without its secret:
+        // never boots as a blank identity, and never silently falls
+        // back to the introspection client either.
+        for with_secret in [true, false] {
+            let mut vars = valid_oauth_proxy();
+            vars.insert("REDMINE_OAUTH_CLIENT_ID".to_string(), " ".to_string());
+            if with_secret {
+                vars.insert(
+                    "REDMINE_OAUTH_CLIENT_SECRET".to_string(),
+                    "upstream-secret".to_string(),
+                );
+            }
+            let err = Config::from_map(&vars, TransportKind::Http).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    ConfigError::Invalid {
+                        var: "REDMINE_OAUTH_CLIENT_ID",
+                        ..
+                    }
+                ),
+                "with_secret={with_secret}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn jwt_signing_key_file_warns_instead_of_silent_no_op() {
+        let mut vars = valid_oauth_proxy();
+        vars.insert(
+            "REDMINE_MCP_JWT_SIGNING_KEY_FILE".to_string(),
+            "/run/secrets/unused".to_string(),
+        );
+        let captured = unused_warnings(&vars, TransportKind::Http);
+        assert!(captured.contains("REDMINE_MCP_JWT_SIGNING_KEY_FILE is set but unused"));
+        assert!(!captured.contains("/run/secrets/unused"), "{captured}");
     }
 
     #[test]

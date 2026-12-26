@@ -347,3 +347,269 @@ fn print_config_rejects_an_unparseable_redmine_version_naming_the_variable() {
     let stderr = String::from_utf8(output.stderr).expect("stderr should be UTF-8");
     assert!(stderr.contains("REDMINE_VERSION"), "stderr: {stderr}");
 }
+
+#[test]
+fn print_config_accepts_username_password_and_never_prints_the_password() {
+    const SECRET: &str = "hunter2-secret-value";
+    let env_file = TempEnvFile::new(&format!(
+        "REDMINE_URL=https://redmine.example.com\nREDMINE_USERNAME=alice\nREDMINE_PASSWORD={SECRET}\n"
+    ));
+
+    let output = Command::new(env!("CARGO_BIN_EXE_ruprogress-mcp"))
+        .arg("--env-file")
+        .arg(&env_file.0)
+        .arg("--print-config")
+        .env_remove("REDMINE_URL")
+        .env_remove("REDMINE_API_KEY")
+        .env_remove("REDMINE_USERNAME")
+        .env_remove("REDMINE_PASSWORD")
+        .output()
+        .expect("binary should run");
+
+    assert!(output.status.success(), "exit status: {:?}", output.status);
+    let stdout = String::from_utf8(output.stdout).expect("stdout should be UTF-8");
+    assert!(
+        stdout.contains("\"legacy_credential\": \"username_password\""),
+        "stdout: {stdout}"
+    );
+    assert!(!stdout.contains(SECRET), "stdout leaked the password");
+    let stderr = String::from_utf8(output.stderr).expect("stderr should be UTF-8");
+    assert!(!stderr.contains(SECRET), "stderr leaked the password");
+}
+
+#[test]
+fn print_config_warns_on_fastmcp_home_and_refuses_a_missing_ssl_cert() {
+    let env_file = TempEnvFile::new(
+        "REDMINE_URL=https://redmine.example.com\nREDMINE_API_KEY=test-key\nFASTMCP_HOME=/some/state/dir\n",
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_ruprogress-mcp"))
+        .arg("--env-file")
+        .arg(&env_file.0)
+        .arg("--print-config")
+        .env_remove("REDMINE_URL")
+        .env_remove("REDMINE_API_KEY")
+        .env_remove("FASTMCP_HOME")
+        .output()
+        .expect("binary should run");
+    assert!(output.status.success(), "exit status: {:?}", output.status);
+    let stderr = String::from_utf8(output.stderr).expect("stderr should be UTF-8");
+    assert!(stderr.contains("FASTMCP_HOME"), "stderr: {stderr}");
+
+    let env_file = TempEnvFile::new(
+        "REDMINE_URL=https://redmine.example.com\nREDMINE_API_KEY=test-key\nREDMINE_SSL_CERT=/nonexistent/ca.pem\n",
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_ruprogress-mcp"))
+        .arg("--env-file")
+        .arg(&env_file.0)
+        .arg("--print-config")
+        .env_remove("REDMINE_URL")
+        .env_remove("REDMINE_API_KEY")
+        .env_remove("REDMINE_SSL_CERT")
+        .output()
+        .expect("binary should run");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).expect("stderr should be UTF-8");
+    assert!(stderr.contains("REDMINE_SSL_CERT"), "stderr: {stderr}");
+}
+
+/// Run `--print-config` with a cleared process environment plus the
+/// given pairs, returning `(success, stderr)`. Emission assertions:
+/// these pin that the warning loops in `Config::from_map` /
+/// `parse_redmine` / `main` actually log, not only that the pure
+/// message builders produce the right strings.
+fn print_config_stderr(
+    env_file_contents: &str,
+    extra_args: &[&str],
+    env: &[(&str, &str)],
+) -> (bool, String) {
+    let env_file = TempEnvFile::new(env_file_contents);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ruprogress-mcp"));
+    command
+        .arg("--env-file")
+        .arg(&env_file.0)
+        .arg("--print-config")
+        .args(extra_args)
+        .env_clear();
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    let output = command.output().expect("binary should run");
+    let stderr = String::from_utf8(output.stderr).expect("stderr should be UTF-8");
+    (output.status.success(), stderr)
+}
+
+#[test]
+fn print_config_emits_http_credential_and_tls_warnings() {
+    // http REDMINE_URL: the credential warning is emitted, not only
+    // built by the pure helper.
+    let (success, stderr) = print_config_stderr(
+        "REDMINE_URL=http://redmine.example.com\nREDMINE_API_KEY=<redacted>\n",
+        &[],
+        &[("RUST_LOG", "info")],
+    );
+    assert!(success, "stderr: {stderr}");
+    assert!(stderr.contains("REDMINE_URL is http"), "stderr: {stderr}");
+    assert!(stderr.contains("unencrypted"), "stderr: {stderr}");
+
+    // https with verification off: the TLS warning loop emits.
+    let (success, stderr) = print_config_stderr(
+        "REDMINE_URL=https://redmine.example.com\nREDMINE_API_KEY=<redacted>\n\
+         REDMINE_SSL_VERIFY=false\n",
+        &[],
+        &[("RUST_LOG", "info")],
+    );
+    assert!(success, "stderr: {stderr}");
+    assert!(
+        stderr.contains("TLS certificate verification is disabled"),
+        "stderr: {stderr}"
+    );
+}
+
+#[test]
+fn print_config_empty_rust_log_still_emits_startup_warnings() {
+    // An empty/blank RUST_LOG is treated as unset (and named), so it
+    // cannot suppress the startup warnings.
+    for blank in ["", "  "] {
+        let (success, stderr) = print_config_stderr(
+            "REDMINE_URL=https://redmine.example.com\nREDMINE_API_KEY=<redacted>\n\
+             FASTMCP_HOME=/some/state/dir\n",
+            &[],
+            &[("RUST_LOG", blank)],
+        );
+        assert!(success, "{blank:?} stderr: {stderr}");
+        assert!(
+            stderr.contains("RUST_LOG is set but empty"),
+            "stderr: {stderr}"
+        );
+        assert!(stderr.contains("FASTMCP_HOME"), "stderr: {stderr}");
+    }
+    // Same for an empty --log-level.
+    let (success, stderr) = print_config_stderr(
+        "REDMINE_URL=https://redmine.example.com\nREDMINE_API_KEY=<redacted>\n\
+         FASTMCP_HOME=/some/state/dir\n",
+        &["--log-level", ""],
+        &[],
+    );
+    assert!(success, "stderr: {stderr}");
+    assert!(
+        stderr.contains("--log-level is set but empty"),
+        "stderr: {stderr}"
+    );
+    assert!(stderr.contains("FASTMCP_HOME"), "stderr: {stderr}");
+}
+
+#[test]
+fn print_config_separator_only_or_invalid_log_filter_still_emits_startup_warnings() {
+    // RUST_LOG="," (a templated join of two empty directive
+    // variables) carries no directives: treated as unset and named,
+    // so it cannot suppress the startup warnings.
+    for spec in [",", " , ", "foo=bar"] {
+        let (success, stderr) = print_config_stderr(
+            "REDMINE_URL=https://redmine.example.com\nREDMINE_API_KEY=<redacted>\n\
+             FASTMCP_HOME=/some/state/dir\n",
+            &[],
+            &[("RUST_LOG", spec)],
+        );
+        assert!(success, "{spec:?} stderr: {stderr}");
+        assert!(stderr.contains("RUST_LOG"), "{spec:?} stderr: {stderr}");
+        assert!(stderr.contains("FASTMCP_HOME"), "{spec:?} stderr: {stderr}");
+    }
+    // Same for --log-level ",".
+    let (success, stderr) = print_config_stderr(
+        "REDMINE_URL=https://redmine.example.com\nREDMINE_API_KEY=<redacted>\n\
+         FASTMCP_HOME=/some/state/dir\n",
+        &["--log-level", ","],
+        &[],
+    );
+    assert!(success, "stderr: {stderr}");
+    assert!(stderr.contains("--log-level"), "stderr: {stderr}");
+    assert!(stderr.contains("FASTMCP_HOME"), "stderr: {stderr}");
+
+    // An empty RUST_LOG is named even when --log-level wins.
+    let (success, stderr) = print_config_stderr(
+        "REDMINE_URL=https://redmine.example.com\nREDMINE_API_KEY=<redacted>\n\
+         FASTMCP_HOME=/some/state/dir\n",
+        &["--log-level", "info"],
+        &[("RUST_LOG", "")],
+    );
+    assert!(success, "stderr: {stderr}");
+    assert!(
+        stderr.contains("RUST_LOG is set but empty"),
+        "stderr: {stderr}"
+    );
+    assert!(stderr.contains("FASTMCP_HOME"), "stderr: {stderr}");
+}
+
+#[test]
+fn print_config_env_file_rust_log_and_log_format_take_effect() {
+    // Env-file RUST_LOG (process environment cleared): an empty
+    // value warns naming it. A process-environment-only read would
+    // see no RUST_LOG at all and stay silent.
+    let (success, stderr) = print_config_stderr(
+        "REDMINE_URL=https://redmine.example.com\nREDMINE_API_KEY=<redacted>\n\
+         RUST_LOG=\nFASTMCP_HOME=/some/state/dir\n",
+        &[],
+        &[],
+    );
+    assert!(success, "stderr: {stderr}");
+    assert!(
+        stderr.contains("RUST_LOG is set but empty"),
+        "stderr: {stderr}"
+    );
+    assert!(stderr.contains("FASTMCP_HOME"), "stderr: {stderr}");
+
+    // Env-file REDMINE_MCP_LOG_FORMAT=json: the startup warning is
+    // one JSON object. A process-environment-only read would emit
+    // the text format instead.
+    let (success, stderr) = print_config_stderr(
+        "REDMINE_URL=https://redmine.example.com\nREDMINE_API_KEY=<redacted>\n\
+         REDMINE_MCP_LOG_FORMAT=json\nFASTMCP_HOME=/some/state/dir\n",
+        &[],
+        &[],
+    );
+    assert!(success, "stderr: {stderr}");
+    assert!(stderr.contains("\"level\":\"WARN\""), "stderr: {stderr}");
+    assert!(stderr.contains("FASTMCP_HOME"), "stderr: {stderr}");
+}
+
+#[test]
+fn print_config_names_gated_off_and_empty_auth_mode() {
+    // Rate-limit parameters with the limiter disabled, and the
+    // cleanup interval with the sweeper disabled, warn by name.
+    let (success, stderr) = print_config_stderr(
+        "REDMINE_URL=https://redmine.example.com\nREDMINE_API_KEY=<redacted>\n\
+         REDMINE_MCP_RATE_LIMIT_ENABLED=false\nREDMINE_MCP_RATE_LIMIT_RPS=5\n\
+         REDMINE_MCP_RATE_LIMIT_MAX_KEYS=7\nAUTO_CLEANUP_ENABLED=false\n\
+         CLEANUP_INTERVAL_MINUTES=99\n",
+        &["--transport", "http"],
+        &[("RUST_LOG", "info")],
+    );
+    assert!(success, "stderr: {stderr}");
+    for name in [
+        "REDMINE_MCP_RATE_LIMIT_RPS",
+        "REDMINE_MCP_RATE_LIMIT_MAX_KEYS",
+        "CLEANUP_INTERVAL_MINUTES",
+    ] {
+        assert!(
+            stderr.contains(&format!("{name} is set but unused")),
+            "{name}: {stderr}"
+        );
+    }
+
+    // Empty AUTH_MODE with oauth vars set: the empty warning names
+    // AUTH_MODE even though the boot then refuses for want of a
+    // legacy credential.
+    let (success, stderr) = print_config_stderr(
+        "REDMINE_URL=https://redmine.example.com\nREDMINE_AUTH_MODE=\n\
+         REDMINE_MCP_BASE_URL=https://mcp.example.com\n\
+         REDMINE_INTROSPECT_CLIENT_ID=introspect\n",
+        &["--transport", "http"],
+        &[("RUST_LOG", "info")],
+    );
+    assert!(!success, "stderr: {stderr}");
+    assert!(
+        stderr.contains("REDMINE_AUTH_MODE is set but empty"),
+        "stderr: {stderr}"
+    );
+    assert!(stderr.contains("REDMINE_API_KEY"), "stderr: {stderr}");
+}
