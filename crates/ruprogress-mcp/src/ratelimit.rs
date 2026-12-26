@@ -57,7 +57,11 @@ impl Bucket {
         let elapsed = now
             .checked_duration_since(self.updated_at)
             .unwrap_or(Duration::ZERO);
-        let refilled = elapsed.as_secs_f64() * refill_per_sec;
+        // A non-positive or NaN refill earns nothing: the `max`
+        // floors negative products and maps NaN to zero, where a NaN
+        // refill would otherwise poison `tokens` and `f64::min`
+        // would hand back full capacity.
+        let refilled = (elapsed.as_secs_f64() * refill_per_sec).max(0.0);
         self.tokens = (self.tokens + refilled).min(capacity);
         self.updated_at = now;
 
@@ -68,6 +72,10 @@ impl Bucket {
             Decision::Allow { recovered }
         } else {
             let deficit = 1.0 - self.tokens;
+            // A refill that is not positive (zero either sign,
+            // negative, or NaN) never earns the deficit back: dividing
+            // by `-0.0` would yield negative infinity and clamp to a
+            // one-second retry, and a NaN wait would clamp to zero.
             let wait_secs = if refill_per_sec > 0.0 {
                 deficit / refill_per_sec
             } else {
@@ -269,10 +277,10 @@ mod tests {
         // At 1 rps dividing and multiplying by the rate agree, so the test
         // above cannot see the division. At 4 rps a full token of deficit
         // is a quarter-second wait, reported as one second; multiplying
-        // instead would report four. The `%`, `.ceil()` and clamp-floor
-        // variants of this computation are equivalent for every reachable
-        // input (integer rps >= 1, deficit <= 1 token, so the clamped
-        // result is always 1) and are deliberately not pinned.
+        // instead would report four. Through `Limiter` (integer rps
+        // >= 1, deficit <= 1 token) the clamped result is always 1, so
+        // the division itself is pinned at `Bucket` level below, where
+        // a fractional refill rate makes the quotient observable.
         let limiter: Limiter<&str> = Limiter::new(4, 1, 10);
         let t0 = Instant::now();
         assert!(allowed(&limiter.check("a", t0)));
@@ -283,6 +291,64 @@ mod tests {
             panic!("expected Deny");
         };
         assert_eq!(retry_after_secs, 1);
+    }
+
+    #[test]
+    fn bucket_retry_after_divides_deficit_by_fractional_refill() {
+        // Half a token of deficit at a quarter token per second is a
+        // two-second wait. A remainder (`%`) in place of the division
+        // would report the one-second clamp floor instead.
+        let t0 = Instant::now();
+        let mut bucket = Bucket {
+            tokens: 0.5,
+            updated_at: t0,
+            limited: false,
+        };
+        let Decision::Deny {
+            retry_after_secs, ..
+        } = bucket.take(t0, 0.25, 1.0)
+        else {
+            panic!("expected Deny");
+        };
+        assert_eq!(retry_after_secs, 2);
+    }
+
+    #[test]
+    fn bucket_with_non_positive_refill_never_retries_soon() {
+        // Both signed zeroes and NaN: a bucket that never refills
+        // reports the clamped maximum wait, never a short retry.
+        let t0 = Instant::now();
+        for refill in [0.0, -0.0, f64::NAN] {
+            let mut bucket = Bucket {
+                tokens: 0.0,
+                updated_at: t0,
+                limited: false,
+            };
+            let Decision::Deny {
+                retry_after_secs, ..
+            } = bucket.take(t0, refill, 1.0)
+            else {
+                panic!("expected Deny");
+            };
+            assert_eq!(retry_after_secs, u64::MAX);
+        }
+    }
+
+    #[test]
+    fn pristine_sweep_reclaims_buckets_refilled_exactly_to_capacity() {
+        // Burst 10 at 1 rps: each key spends one token at t0, leaving
+        // 9; one second later each has refilled by exactly 1, back to
+        // capacity (9 + 1), so both are pristine and the sweep frees
+        // both slots for the new key. Multiplying tokens by the refill
+        // (9 * 1) instead of adding would judge neither pristine and
+        // evict only the oldest, leaving two entries.
+        let limiter: Limiter<u32> = Limiter::new(1, 10, 2);
+        let t0 = Instant::now();
+        assert!(allowed(&limiter.check(0, t0)));
+        assert!(allowed(&limiter.check(1, t0)));
+        assert_eq!(limiter.len(), 2);
+        assert!(allowed(&limiter.check(2, t0 + Duration::from_secs(1))));
+        assert_eq!(limiter.len(), 1);
     }
 
     #[test]
