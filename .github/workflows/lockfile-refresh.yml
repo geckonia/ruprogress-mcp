@@ -15,9 +15,12 @@ permissions:
 # Queue instead of cancelling: a dispatch or the next schedule
 # waits for an in-flight refresh to complete, and the shared
 # group still serializes updates to the refresh branch.
+# queue: max keeps every queued run; the default single queue
+# replaces a pending run with the newest one.
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   refresh:

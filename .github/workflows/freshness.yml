@@ -5,9 +5,12 @@ on:
     - cron: "0 6 * * 1"
   workflow_dispatch:
 
+# queue: max keeps every queued run; the default single
+# queue replaces a pending run with the newest one.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: read

@@ -69,9 +69,12 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+    # queue: max keeps every queued main-push run; the default
+    # single queue replaces a pending run with the newest one.
     concurrency:
       group: release-plz-${{ github.ref }}
       cancel-in-progress: false
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
