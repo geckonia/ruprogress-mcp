@@ -264,13 +264,33 @@ fn validate_floor(candidate: &str) -> Option<Url> {
     }
     // Raw authority check also catches empty userinfo
     // (`https://@host`), which URL parsing normalises away.
-    let authority = candidate
-        .split_once("://")
-        .map_or(candidate, |(_, rest)| rest)
-        .split(['/', '?', '#'])
+    // The parser also accepts single-slash and backslash authority
+    // forms (`https:/user@host`) and strips tab/CR/LF anywhere, so
+    // drop those bytes, strip the scheme and any leading slashes
+    // rather than requiring `://`.
+    let stripped: String = candidate
+        .chars()
+        .filter(|c| !matches!(c, '\t' | '\r' | '\n'))
+        .collect();
+    let authority = stripped
+        .split_once(':')
+        .map_or(stripped.as_str(), |(_, rest)| rest)
+        .trim_start_matches(['/', '\\'])
+        .split(['/', '\\', '?', '#'])
         .next()
         .unwrap_or_default();
-    if authority.contains('@') || !url.username().is_empty() || url.password().is_some() {
+    // Any one signal refuses: the raw authority catches empty
+    // userinfo the parser normalises away, the parsed signals catch
+    // forms the raw extraction cannot see. Spelled as a tuple match
+    // so no boolean-operator variant survives untested (#119).
+    if matches!(
+        (
+            authority.contains('@'),
+            url.username().is_empty(),
+            url.password()
+        ),
+        (true, _, _) | (_, false, _) | (_, _, Some(_))
+    ) {
         return None;
     }
     if url.fragment().is_some() {
@@ -429,6 +449,18 @@ mod tests {
         assert!(!RedirectPolicy::Any.permits("https://user@app.example.com/cb"));
         assert!(!RedirectPolicy::Any.permits("https://:pw@app.example.com/cb"));
         assert!(!RedirectPolicy::Any.permits("https://@app.example.com/cb"));
+        // Single-slash and backslash authority forms the parser
+        // accepts, including empty userinfo.
+        assert!(!RedirectPolicy::Any.permits("https:/user@app.example.com/cb"));
+        assert!(!RedirectPolicy::Any.permits("https:/@app.example.com/cb"));
+        assert!(!RedirectPolicy::Any.permits(r"https:\\user@app.example.com/cb"));
+        assert!(!RedirectPolicy::Any.permits(r"https:\\@app.example.com/cb"));
+        // Tab/CR/LF are stripped by the parser, including inside the
+        // slash run before empty userinfo.
+        assert!(!RedirectPolicy::Any.permits("https:/\t/@app.example.com/cb"));
+        assert!(!RedirectPolicy::Any.permits("https:\t//@app.example.com/cb"));
+        assert!(!RedirectPolicy::Any.permits("https:/\n/@app.example.com/cb"));
+        assert!(!RedirectPolicy::Any.permits("https:/\r\n/@app.example.com/cb"));
     }
 
     #[test]
@@ -562,6 +594,19 @@ mod tests {
     #[test]
     fn mid_label_wildcard_host_is_rejected() {
         assert!(RedirectPattern::parse("https://ap*.example.com/*").is_err());
+    }
+
+    #[test]
+    fn malformed_wildcard_label_names_the_wildcard_rule() {
+        // Empty label and a second wildcard both report the wildcard
+        // rule, not the generic hostname error the next check gives.
+        for raw in ["https://*./cb", "https://*.*.example.com/cb"] {
+            let err = RedirectPattern::parse(raw).unwrap_err();
+            assert!(
+                err.contains("single leading"),
+                "{raw} must name the wildcard rule: {err}"
+            );
+        }
     }
 
     #[test]
