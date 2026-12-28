@@ -10,11 +10,12 @@
 # micro, the smallest openSUSE tier that fits (glibc + CA bundle,
 # no package manager) — less exploit surface than
 # a full Tumbleweed runtime, and the binary's glibc matches the
-# builder's. Both bases are pinned by tag and index digest; the builder still
-# installs rolling Tumbleweed packages at build time. Dependabot bumps the digests weekly
-# and .github/workflows/docker.yml smoke-tests every bump.
+# builder's. Both bases are pinned by tag and index digest;
+# Dependabot bumps the digests weekly (registry.opensuse.org
+# garbage-collects superseded digests, so stale pins rot) and
+# .github/workflows/docker.yml smoke-tests every bump.
 
-FROM registry.opensuse.org/opensuse/tumbleweed:latest@sha256:f1478da346b1dfd65f4edc40e37920bc25816393669111fe88a8542ce8e6c98f AS builder
+FROM registry.opensuse.org/opensuse/tumbleweed:latest@sha256:2666dec6d9833a53a5b27980f030cd5c2caadaca2728af3c5ad2c1bb214e7e09 AS builder
 RUN zypper --non-interactive refresh && \
     zypper --non-interactive install --no-recommends cargo rust gcc \
     && zypper clean --all
@@ -23,7 +24,7 @@ COPY . .
 RUN cargo build --locked --release --bin ruprogress-mcp
 RUN mkdir -p /build/attachments-seed && chmod 700 /build/attachments-seed
 
-FROM registry.opensuse.org/opensuse/bci/bci-micro:latest@sha256:b061af631c8a1f7d2fcf89dcaa8955edb04e6c2872bf4d8d5b513b1adc2c4e69
+FROM registry.opensuse.org/opensuse/bci/bci-micro:latest@sha256:6aef969bdc860325396cd922defd9d25f289445ee75eb4f0f214c91cda8b60c7
 ARG VERSION=dev
 LABEL org.opencontainers.image.source="https://github.com/geckonia/ruprogress-mcp" \
       org.opencontainers.image.description="MCP server exposing Redmine's REST API to MCP clients over stdio and streamable HTTP" \
