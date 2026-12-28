@@ -14,7 +14,6 @@ on:
       - SECURITY.md
       - .github/workflows/docs.yml
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - book.toml
       - docs/**
