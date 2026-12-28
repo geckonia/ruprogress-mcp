@@ -16,6 +16,7 @@ on:
       - attachments-seed/**
       - .github/workflows/docker.yml
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - Dockerfile
       - .dockerignore
@@ -31,16 +32,31 @@ on:
 permissions:
   contents: read
 
-# A superseded pull-request or non-main branch-push run cancels;
-# every other run gets a per-run group and runs to completion.
+# A newer pull request or branch run, main included, cancels
+# the superseded run on the same ref: the newest main tree
+# contains every earlier merge, so adjudicating it alone is
+# enough. Scheduled, tag, and release runs get a per-run
+# group, so they never cancel or queue behind another run.
 concurrency:
   group: >-
-    ${{ github.workflow }}-${{ github.ref }}-${{
-    (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/'))) && 'shared' || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/')) }}
+    ${{ github.workflow }}-${{ github.ref }}${{
+    !(github.event_name == 'pull_request' ||
+    (github.event_name == 'push' &&
+    !startsWith(github.ref, 'refs/tags/'))) &&
+    format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: >-
+    ${{ github.event_name == 'pull_request' ||
+    (github.event_name == 'push' &&
+    !startsWith(github.ref, 'refs/tags/')) }}
 
 jobs:
+  # Draft pull requests skip the build; the name expression
+  # keeps the skipped job from reporting under the required
+  # check name, and ready_for_review re-triggers it under
+  # the plain name.
   smoke-test:
+    name: ${{ format('smoke-test ({0}, {1}){2}', matrix.runner, matrix.platform, github.event.pull_request.draft && ' (draft)' || '') }}
+    if: ${{ !github.event.pull_request.draft }}
     strategy:
       matrix:
         include:
@@ -57,7 +73,7 @@ jobs:
       # without writing a generation main cannot read. The
       # release build in release.yml is unchanged.
       - name: Build
-        uses: geckonia/shared-ci-actions/docker-build@a38400abff9932a0f6af988094ad3c224247b3fc # v3.3.0
+        uses: geckonia/shared-ci-actions/docker-build@9ce6c5a0d8d8fa15b961e4dd05f2f1540d71ce8b # v3.4.0
         with:
           context: .
           platforms: ${{ matrix.platform }}

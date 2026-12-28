@@ -4,19 +4,29 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   schedule:
     - cron: "0 6 * * 1" # weekly, for advisory rot
 
 permissions:
   contents: read
 
-# A superseded pull-request or non-main branch-push run cancels;
-# every other run gets a per-run group and runs to completion.
+# A newer pull request or branch run, main included, cancels
+# the superseded run on the same ref: the newest main tree
+# contains every earlier merge, so adjudicating it alone is
+# enough. Scheduled, tag, and release runs get a per-run
+# group, so they never cancel or queue behind another run.
 concurrency:
   group: >-
-    ${{ github.workflow }}-${{ github.ref }}-${{
-    (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/'))) && 'shared' || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/')) }}
+    ${{ github.workflow }}-${{ github.ref }}${{
+    !(github.event_name == 'pull_request' ||
+    (github.event_name == 'push' &&
+    !startsWith(github.ref, 'refs/tags/'))) &&
+    format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: >-
+    ${{ github.event_name == 'pull_request' ||
+    (github.event_name == 'push' &&
+    !startsWith(github.ref, 'refs/tags/')) }}
 
 jobs:
   # One runner for every Rust check: fmt, clippy, deny, test,
@@ -26,12 +36,17 @@ jobs:
   # red; later legs do not run. Legs are ordered cheap first, and
   # the MSRV leg runs last because it installs a second toolchain
   # and exports RUSTUP_TOOLCHAIN for the rest of the job.
+  # Draft pull requests skip the MSRV leg and report under a
+  # draft-suffixed name, so a draft run never reports success
+  # under the required name; ready_for_review re-triggers the
+  # full job under the plain name.
   rust:
+    name: ${{ github.event.pull_request.draft && 'rust (draft)' || 'rust' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: geckonia/shared-ci-actions/rust-checks@a38400abff9932a0f6af988094ad3c224247b3fc # v3.3.0
+      - uses: geckonia/shared-ci-actions/rust-checks@9ce6c5a0d8d8fa15b961e4dd05f2f1540d71ce8b # v3.4.0
         with:
           toolchain: stable
           components: rustfmt,clippy
@@ -39,7 +54,7 @@ jobs:
           checks: fmt,clippy
           fmt-args: --all --check
           clippy-args: --workspace --all-targets --all-features -- -D warnings
-      - uses: geckonia/shared-ci-actions/rust-deny@a38400abff9932a0f6af988094ad3c224247b3fc # v3.3.0
+      - uses: geckonia/shared-ci-actions/rust-deny@9ce6c5a0d8d8fa15b961e4dd05f2f1540d71ce8b # v3.4.0
         with:
           all-features: "true"
       # Repeat rust-checks calls pass cache: "false": the first
@@ -47,7 +62,7 @@ jobs:
       # job, so no repeat call restores or saves another copy.
       # The MSRV call below installs its toolchain the same way,
       # without a second cache generation.
-      - uses: geckonia/shared-ci-actions/rust-checks@a38400abff9932a0f6af988094ad3c224247b3fc # v3.3.0
+      - uses: geckonia/shared-ci-actions/rust-checks@9ce6c5a0d8d8fa15b961e4dd05f2f1540d71ce8b # v3.4.0
         with:
           cache: "false"
           checks: test
@@ -56,14 +71,16 @@ jobs:
         with:
           tool: cargo-hack
       - run: cargo hack check --workspace --each-feature --no-dev-deps
-      - uses: geckonia/shared-ci-actions/rust-checks@a38400abff9932a0f6af988094ad3c224247b3fc # v3.3.0
+      - uses: geckonia/shared-ci-actions/rust-checks@9ce6c5a0d8d8fa15b961e4dd05f2f1540d71ce8b # v3.4.0
         with:
           cache: "false"
           checks: package
           package-args: --workspace --locked
-      - uses: geckonia/shared-ci-actions/read-rust-version@a38400abff9932a0f6af988094ad3c224247b3fc # v3.3.0
+      - if: ${{ !github.event.pull_request.draft }}
+        uses: geckonia/shared-ci-actions/read-rust-version@9ce6c5a0d8d8fa15b961e4dd05f2f1540d71ce8b # v3.4.0
         id: toolchain
-      - uses: geckonia/shared-ci-actions/rust-checks@a38400abff9932a0f6af988094ad3c224247b3fc # v3.3.0
+      - if: ${{ !github.event.pull_request.draft }}
+        uses: geckonia/shared-ci-actions/rust-checks@9ce6c5a0d8d8fa15b961e4dd05f2f1540d71ce8b # v3.4.0
         with:
           toolchain: ${{ steps.toolchain.outputs.value }}
           cache: "false"
