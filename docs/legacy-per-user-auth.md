@@ -22,7 +22,7 @@ Bearer-token handling belongs to a future `oauth` mode, where a token is
 worse, unvalidated version of that mode.
 
 The header is read once, at the start of the tool call, turned into a
-`Credential::ApiKey` that lives only for that one request, and used to scope
+`Credential::ApiKey` that lives only for that one request, and scopes
 exactly one Redmine client call. Nothing caches it, nothing reuses it for a
 later request from the same connection, and no ambient/default credential
 ever substitutes for a missing header — the request that didn't bring a key

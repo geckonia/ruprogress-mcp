@@ -176,8 +176,8 @@ asserts every stdout line is valid JSON, so a regression here should not
 reach a release. If it does anyway, it points at a new dependency or code
 path that writes to stdout directly.
 
-**Fix:** run with `--transport http` as a workaround while filing the issue;
-the HTTP transport has no such constraint since stdout isn't the wire.
+**Fix:** run with `--transport http`; the HTTP transport has no such
+constraint since stdout isn't the wire.
 
 ## `oauth-proxy` clients must re-register after a restart
 

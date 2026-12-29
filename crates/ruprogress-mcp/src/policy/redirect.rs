@@ -281,8 +281,8 @@ fn validate_floor(candidate: &str) -> Option<Url> {
         .unwrap_or_default();
     // Any one signal refuses: the raw authority catches empty
     // userinfo the parser normalises away, the parsed signals catch
-    // forms the raw extraction cannot see. Spelled as a tuple match
-    // so no boolean-operator variant survives untested (#119).
+    // forms the raw extraction cannot see. The tuple match spells
+    // out every boolean-operator combination for the tests.
     if matches!(
         (
             authority.contains('@'),

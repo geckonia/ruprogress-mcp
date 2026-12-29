@@ -47,6 +47,7 @@ jobs:
       - uses: geckonia/shared-ci-actions/lint@9b22cc11a7d2415cb2cd02da06db0655519cf201 # v3.5.0
         with:
           narration-scan: both
+          narration-allowlist-file: .narration-allowlist
           dependency-review-fail-on-severity: high
           dependency-review-comment-summary-in-pr: on-failure
           # Mirrors deny.toml.
