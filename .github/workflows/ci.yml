@@ -36,10 +36,10 @@ jobs:
   # red; later legs do not run. Legs are ordered cheap first, and
   # the MSRV leg runs last because it installs a second toolchain
   # and exports RUSTUP_TOOLCHAIN for the rest of the job.
-  # Draft pull requests skip the MSRV leg and report under a
-  # draft-suffixed name, so a draft run never reports success
-  # under the required name; ready_for_review re-triggers the
-  # full job under the plain name.
+  # Draft pull requests run reduced, with the MSRV leg
+  # skipped, without reporting the required check name, and
+  # ready_for_review runs the full job again; the name
+  # override keeps the draft job distinct.
   rust:
     name: ${{ github.event.pull_request.draft && 'rust (draft)' || 'rust' }}
     runs-on: ubuntu-latest
