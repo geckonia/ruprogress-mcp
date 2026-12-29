@@ -15,7 +15,7 @@
 # garbage-collects superseded digests, so stale pins rot) and
 # .github/workflows/docker.yml smoke-tests every bump.
 
-FROM registry.opensuse.org/opensuse/tumbleweed:latest@sha256:2666dec6d9833a53a5b27980f030cd5c2caadaca2728af3c5ad2c1bb214e7e09 AS builder
+FROM registry.opensuse.org/opensuse/tumbleweed:latest@sha256:805ac7c37c40ea2eaa6ee430dcf35d8ad4f36d70045b5f8e9e78ac428bcd9d33 AS builder
 RUN zypper --non-interactive refresh && \
     zypper --non-interactive install --no-recommends cargo rust gcc \
     && zypper clean --all
@@ -24,7 +24,7 @@ COPY . .
 RUN cargo build --locked --release --bin ruprogress-mcp
 RUN mkdir -p /build/attachments-seed && chmod 700 /build/attachments-seed
 
-FROM registry.opensuse.org/opensuse/bci/bci-micro:latest@sha256:6aef969bdc860325396cd922defd9d25f289445ee75eb4f0f214c91cda8b60c7
+FROM registry.opensuse.org/opensuse/bci/bci-micro:latest@sha256:087379fc26b4d62a920e2a6fbc65d6819e7c475001ee93556f86ad925e3a1887
 ARG VERSION=dev
 LABEL org.opencontainers.image.source="https://github.com/geckonia/ruprogress-mcp" \
       org.opencontainers.image.description="MCP server exposing Redmine's REST API to MCP clients over stdio and streamable HTTP" \
