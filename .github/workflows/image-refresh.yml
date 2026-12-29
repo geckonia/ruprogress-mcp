@@ -1,0 +1,25 @@
+# Daily base-image refresh for the latest release image.
+name: image-refresh
+on:
+  schedule:
+    - cron: "59 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: image-refresh
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  refresh:
+    uses: geckonia/shared-ci-actions/.github/workflows/image-refresh.yml@cd1cf557a9793f839e9db6b5fdd435254dfd347f # v3.6.0
+    with:
+      image: ghcr.io/geckonia/ruprogress-mcp
+      strip-v: true
+      version-build-arg: true
