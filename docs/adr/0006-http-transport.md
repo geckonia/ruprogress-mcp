@@ -67,7 +67,7 @@ Three further findings:
 | D1 | Default bind `127.0.0.1:8000`, diverging from upstream's `0.0.0.0` | One shared API key on every interface is one `docker run -p` from an unauthenticated Redmine proxy |
 | D2 | Split `/livez` (process only) and `/readyz` (TTL-cached probe); `/health` aliases `/readyz` | A single `/health` invites wiring a dependency check to a `livenessProbe`, turning a Redmine blip into a restart storm |
 | D3 | Stateless: `legacy_session_mode = false`, `json_response = true`, `NeverSessionManager` | No in-memory session state, plain JSON responses, no `Mcp-Session-Id` to expose through CORS, and edge tests writable with plain `reqwest` |
-| D4 | `legacy-per-user` becomes *constructible* on HTTP; `scoped()` still returns "not yet implemented" | Transport and auth are separately reviewable; the interesting per-user tests are auth tests that happen to need HTTP |
+| D4 | `legacy-per-user` becomes *constructible* on HTTP without a working `scoped()` | Transport and auth are separately reviewable; the interesting per-user tests are auth tests that happen to need HTTP |
 | D5 | No rate limiting yet | Per-token keying only becomes meaningful once OAuth exists |
 | D6 | A non-loopback bind with no Host policy is a **startup error** | The alternative is a `WARN` that scrolls past followed by a runtime `403` with no explanatory body |
 

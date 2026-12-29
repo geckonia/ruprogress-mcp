@@ -61,9 +61,8 @@ expired until the client asks for a new one.
   browser at every upstream expiry**, and a deployment whose upstream OAuth
   application has `use_refresh_token` disabled never gets a refresh token to
   use in the first place (logged once per process, not once per request).
-  Both are documented in `docs/oauth-setup.md` rather than worked around,
-  since a silent workaround (e.g. accepting a non-standard longer-lived
-  token) would be a security regression, not a fix.
+  Both are documented in `docs/oauth-setup.md`; silently accepting a
+  non-standard longer-lived token would be a security regression, not a fix.
 - **Refresh tokens rotate, and reuse of an already-rotated one kills the
   whole session and revokes it upstream immediately** — the standard cost of
   rotation with reuse detection. A client that legitimately retries a

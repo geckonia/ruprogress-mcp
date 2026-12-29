@@ -77,7 +77,7 @@ whichever thread the same OS signal also happened to interrupt.
 
 Use `rmcp = "=3.1.1"`, features `server`, `macros`, `transport-io` (binary),
 dev-feature `client` (tests only, via Cargo's per-target feature unification
-under `resolver = "3"`). No workaround or version bump needed.
+under `resolver = "3"`).
 
 ## Addition: `src/lib.rs`
 
