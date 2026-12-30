@@ -1,4 +1,6 @@
 # Daily base-image refresh for the latest release image.
+# Same concurrency group as the release container-manifest
+# job: a refresh and a release never publish at the same time.
 name: image-refresh
 on:
   schedule:
@@ -12,14 +14,32 @@ permissions:
   attestations: write
 
 concurrency:
-  group: image-refresh
+  group: image-publish
   cancel-in-progress: false
   queue: max
 
 jobs:
   refresh:
-    uses: geckonia/shared-ci-actions/.github/workflows/image-refresh.yml@cd1cf557a9793f839e9db6b5fdd435254dfd347f # v3.6.0
+    uses: geckonia/shared-ci-actions/.github/workflows/image-refresh.yml@d8857a865383511297ed32a3f5f0ddafee56b4f1 # v3.6.0
     with:
       image: ghcr.io/geckonia/ruprogress-mcp
       strip-v: true
       version-build-arg: true
+      # The docker.yml smoke set, on each architecture digest
+      # before the manifest publishes.
+      check-command: |
+        docker run --rm "$IMAGE" --help
+        docker run -d --name smoke \
+          -e PUBLIC_HOST=localhost \
+          -e REDMINE_MCP_ALLOW_UNAUTHENTICATED_NETWORK=true \
+          -e REDMINE_URL=https://redmine.example.com \
+          -e REDMINE_API_KEY=dummy \
+          "$IMAGE"
+        for _ in $(seq 1 10); do
+          if docker exec smoke /usr/local/bin/ruprogress-mcp --healthcheck; then
+            exit 0
+          fi
+          sleep 1
+        done
+        docker logs smoke
+        exit 1
