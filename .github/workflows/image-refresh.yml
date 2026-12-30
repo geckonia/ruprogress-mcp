@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   refresh:
-    uses: geckonia/shared-ci-actions/.github/workflows/image-refresh.yml@cd1cf557a9793f839e9db6b5fdd435254dfd347f # v3.6.0
+    uses: geckonia/shared-ci-actions/.github/workflows/image-refresh.yml@d8857a865383511297ed32a3f5f0ddafee56b4f1 # v3.6.0
     with:
       image: ghcr.io/geckonia/ruprogress-mcp
       strip-v: true
