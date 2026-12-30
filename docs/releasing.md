@@ -31,6 +31,11 @@ load-bearing in this order:
 
    Registering only `release.yml` leaves the automated path broken in a way
    that only shows up on the *second* release.
+
+   Both crates (`redmine-client` and `ruprogress-mcp`) must also list
+   `github:geckonia:maintainers` as a crates.io owner and enable
+   *Require trusted publishing for all new versions*, so API-token
+   publishing is rejected.
 4. In the GitHub repo settings: create a `release` environment, and enable
    *Settings → Actions → General → Allow GitHub Actions to create and approve
    pull requests* (release-plz's PR job needs it).
