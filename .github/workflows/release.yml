@@ -242,6 +242,12 @@ jobs:
 
   container-manifest:
     needs: container
+    # Same group as the image-refresh caller: a release and a
+    # base-image refresh never publish the image at the same time.
+    concurrency:
+      group: image-publish
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
     permissions:
       packages: write
