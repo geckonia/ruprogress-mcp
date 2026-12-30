@@ -46,6 +46,12 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The shared-ci pin-bump commands are Python embedded in
+      # pin-bump.yml, not Rust: their fixture tests run here too
+      # so a stale-checkout or unrewritten-pin regression fails
+      # fast instead of on the weekly bump run.
+      - name: Run the shared-ci pin-bump tests
+        run: python3 scripts/pin-bump-shared-ci-test.py
       - uses: geckonia/shared-ci-actions/rust-checks@d8857a865383511297ed32a3f5f0ddafee56b4f1 # v3.6.0
         with:
           toolchain: stable
