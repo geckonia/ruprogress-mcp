@@ -42,9 +42,8 @@ rmcp rather than trusting them.
 
 Three further findings:
 
-6. **`tower-http` 0.7 does not dedupe.** `reqwest` 0.13 depends on
-   `tower-http ^0.6.8`, so requesting 0.7 in `[workspace.dependencies]`
-   compiles two copies of the crate. The workspace is pinned to 0.6.
+6. **tower-http 0.7 dedupes.** reqwest 0.13.6 depends on tower-http ^0.7.1,
+   so the workspace requests 0.7 and compiles one copy.
 7. **`config.cancellation_token` is not a shutdown signal — it is a
    *request abort* signal.** rmcp races it against the handler's first message
    (`tower.rs:1228`) and converts a loser into a 500 "empty response". Handing
