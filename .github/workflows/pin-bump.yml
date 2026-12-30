@@ -8,11 +8,16 @@
 # or script.
 #
 # The branch push and PR use secrets.BUMP_PAT, the repo
-# automation PAT (same as lockfile-refresh.yml): a PR opened
-# with GITHUB_TOKEN starts no workflows, so CI would never run
-# on it. Bump PRs are not auto-merged; they go through the
-# same CI + review gate as a Dependabot PR. A re-run reuses
-# the branch and PR a previous run left behind.
+# automation PAT (same as lockfile-refresh.yml;
+# contents:write, pull-requests:write and workflows:write,
+# confirmed by the token owner): this job rewrites files
+# under .github/workflows, and GitHub refuses a push
+# touching workflow files from a fine-grained PAT without
+# Workflows: write. A PR opened with GITHUB_TOKEN starts no
+# workflows, so CI would never run on it. Bump PRs are not
+# auto-merged; they go through the same CI + review gate
+# as a Dependabot PR. A re-run reuses the branch and PR a
+# previous run left behind.
 name: Bump pins
 
 on:
