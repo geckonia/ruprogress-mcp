@@ -53,7 +53,7 @@ jobs:
       # the weekly bump run.
       - name: Run the shared-ci pin-bump tests
         run: python3 scripts/pin-bump-shared-ci-test.py
-      - uses: geckonia/shared-ci-actions/rust-checks@87f6c1b87e0aec2cdc6b8ca0c7158fc5e6911958 # v3.8.0
+      - uses: geckonia/shared-ci-actions/rust-checks@2fc8107a81dbc6c7bc54d55cf379e0fbbddeb5ee # v3.9.0
         with:
           toolchain: stable
           components: rustfmt,clippy
@@ -61,7 +61,7 @@ jobs:
           checks: fmt,clippy
           fmt-args: --all --check
           clippy-args: --workspace --all-targets --all-features -- -D warnings
-      - uses: geckonia/shared-ci-actions/rust-deny@87f6c1b87e0aec2cdc6b8ca0c7158fc5e6911958 # v3.8.0
+      - uses: geckonia/shared-ci-actions/rust-deny@2fc8107a81dbc6c7bc54d55cf379e0fbbddeb5ee # v3.9.0
         with:
           all-features: "true"
       # Repeat rust-checks calls pass cache: "false": the first
@@ -69,7 +69,7 @@ jobs:
       # job, so no repeat call restores or saves another copy.
       # The MSRV call below installs its toolchain the same way,
       # without a second cache generation.
-      - uses: geckonia/shared-ci-actions/rust-checks@87f6c1b87e0aec2cdc6b8ca0c7158fc5e6911958 # v3.8.0
+      - uses: geckonia/shared-ci-actions/rust-checks@2fc8107a81dbc6c7bc54d55cf379e0fbbddeb5ee # v3.9.0
         with:
           cache: "false"
           checks: test
@@ -78,16 +78,16 @@ jobs:
         with:
           tool: cargo-hack
       - run: cargo hack check --workspace --each-feature --no-dev-deps
-      - uses: geckonia/shared-ci-actions/rust-checks@87f6c1b87e0aec2cdc6b8ca0c7158fc5e6911958 # v3.8.0
+      - uses: geckonia/shared-ci-actions/rust-checks@2fc8107a81dbc6c7bc54d55cf379e0fbbddeb5ee # v3.9.0
         with:
           cache: "false"
           checks: package
           package-args: --workspace --locked
       - if: ${{ !github.event.pull_request.draft }}
-        uses: geckonia/shared-ci-actions/read-rust-version@87f6c1b87e0aec2cdc6b8ca0c7158fc5e6911958 # v3.8.0
+        uses: geckonia/shared-ci-actions/read-rust-version@2fc8107a81dbc6c7bc54d55cf379e0fbbddeb5ee # v3.9.0
         id: toolchain
       - if: ${{ !github.event.pull_request.draft }}
-        uses: geckonia/shared-ci-actions/rust-checks@87f6c1b87e0aec2cdc6b8ca0c7158fc5e6911958 # v3.8.0
+        uses: geckonia/shared-ci-actions/rust-checks@2fc8107a81dbc6c7bc54d55cf379e0fbbddeb5ee # v3.9.0
         with:
           toolchain: ${{ steps.toolchain.outputs.value }}
           cache: "false"
