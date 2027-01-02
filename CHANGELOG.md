@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0](https://github.com/geckonia/ruprogress-mcp/compare/v0.14.0...v0.15.0) - 2027-01-02
+
+### Added
+
+- *(config)* [**breaking**] wire recognised config names instead of silently ignoring them
+
+### Fixed
+
+- *(packaging)* ship LICENSE in every published crate
+
+### Other
+
+- state current behaviour in scanned prose
+- *(ratelimit)* pin mutants survivors, drop equivalent boolean forms
+- *(docker)* openSUSE base images
+- remove dates and narration
+
 ## [0.14.0](https://github.com/geckonia/ruprogress-mcp/compare/v0.13.0...v0.14.0) - 2026-12-23
 
 ### Fixed
